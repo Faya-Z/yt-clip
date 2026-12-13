@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#101113" />
+    <title>StreamCut</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-file" viewBox="0 0 24 24">
+          <path d="M9 5H4a2 2 0 0 0-2 2v12a1 1 0 0 0 1 1h17l2-12H11z" />
+          <path d="M2 11h19" />
+        </symbol>
+        <symbol id="i-cut" viewBox="0 0 24 24"><path d="M2 12h3l3-8 4 16 3-11 2 6 2-3h3" /></symbol>
+        <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor" /></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19" /></symbol>
+        <symbol id="i-tune" viewBox="0 0 24 24">
+          <path d="M3 7h5m4 0h9M3 17h10m4 0h4" />
+          <circle cx="10" cy="7" r="2.3" />
+          <circle cx="15" cy="17" r="2.3" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="top">
+        <a class="brand" href="#" id="brand"
+          ><svg width="34" height="34" viewBox="0 0 34 34" fill="none">
+            <rect width="34" height="34" rx="9" fill="#ff7042" />
+            <path
+              d="M8 19V15M13 24V10M18 27V7M23 22V12M28 18V16"
+              stroke="#151315"
+              stroke-width="3.1"
+              stroke-linecap="round"
+              transform="translate(-1 0)"
+            /></svg
+          >StreamCut</a
+        >
+        <nav>
+          <button id="new" class="on">New scan</button><button id="resume" hidden>Highlights</button
+          ><button id="library">Exports <span id="total">0</span></button>
+        </nav>
+        <span class="local"><b></b> Local on this PC</span>
+      </div>
+    </header>
+    <main id="home" class="home">
+      <div class="intro">
+        <h1>Find the best moments<span>.</span></h1>
+        <p>Scan a stream, review the highlights and export captioned vertical clips.</p>
+      </div>
+      <div class="startgrid">
+        <div class="col">
+          <section class="source panel">
+            <div class="stripe">
+              <span class="eyebrow"
+                ><svg class="ico"><use href="#i-file" /></svg> Recording</span
+              ><span class="tag" id="srcbadge">Reads in place</span>
+            </div>
+            <div class="wavebox"><canvas width="1160" height="248" id="art"></canvas></div>
+            <div id="filename">Choose a stream recording</div>
+            <p id="filemeta">MP4, MKV, MOV, WebM or M4V</p>
+            <div class="row center">
+              <button class="bright" id="choose">
+                <svg class="ico"><use href="#i-file" /></svg><span>Browse files</span></button
+              ><button class="subtle" id="paste">Paste file path</button>
+            </div>
+            <div class="row" id="pathrow" hidden>
+              <input
+                type="text"
+                id="path"
+                placeholder="C:\Users\…\stream.mp4"
+                aria-label="Full file path"
+              /><button id="usepath">Open</button>
+            </div>
+          </section>
+          <section class="panel extras">
+            <div class="stripe">
+              <h2>Extra signals</h2>
+              <span class="tag">Optional</span>
+            </div>
+            <div id="tracks"></div>
+            <details id="more">
+              <summary>Markers and scan range</summary>
+              <div class="row">
+                <label>Start<input id="lo" placeholder="0:00" /></label
+                ><label>End<input id="hi" placeholder="Full length" /></label
+                ><button id="note">Load time note</button>
+              </div>
+              <label>Moment timestamps<input id="markers" placeholder="12:48, 36:01, 1:12:09" /></label>
+            </details>
+          </section>
+        </div>
+        <section class="panel config">
+          <h2>
+            <svg class="ico"><use href="#i-tune" /></svg> Scan settings
+          </h2>
+          <div class="row">
+            <label
+              >Max clips<select id="count">
+                <option>1</option>
+                <option>3</option>
+                <option selected>5</option>
+                <option>10</option>
+                <option>20</option>
+              </select></label
+            >
+            <label
+              >Target length<select id="aim">
+                <option value="18">18 seconds</option>
+                <option value="28" selected>28 seconds</option>
+                <option value="40">40 seconds</option>
+                <option value="50">50 seconds</option>
+              </select></label
+            >
+          </div>
+          <fieldset>
+            <legend>Detection</legend>
+            <label class="choice"
+              ><input name="mode" type="radio" value="smart" checked /><span
+                ><strong>Smart scan</strong
+                ><small
+                  >Check the whole stream. Transcribe promising moments and sample quieter
+                  stretches.</small
+                ></span
+              ></label
+            >
+            <label class="choice"
+              ><input name="mode" type="radio" value="deep" /><span
+                ><strong>Full transcript</strong
+                ><small>Listen to every exchange. Slower, best for long conversations.</small></span
+              ></label
+            >
+            <label class="choice"
+              ><input name="mode" type="radio" value="signals" /><span
+                ><strong>Picture and sound</strong
+                ><small>Skip speech recognition. Use subtitles if supplied.</small></span
+              ></label
+            >
+          </fieldset>
+          <div id="language" class="row">
+            <label
+              >Spoken language<select id="lang">
+                <option value="">Detect automatically</option>
+                <option value="en">English</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="pt">Portuguese</option>
+                <option value="zh">Chinese</option>
+                <option value="ar">Arabic</option>
+                <option value="hi">Hindi</option>
+                <option value="ja">Japanese</option>
+                <option value="ko">Korean</option>
+              </select></label
+            >
+            <label
+              >Speech model<select id="model">
+                <option value="base">Base · Faster</option>
+                <option value="small">Small · Higher detail</option>
+              </select></label
+            >
+          </div>
+          <div class="notice" id="speechNote"></div>
+          <button id="scan" class="hot" disabled>
+            <svg class="ico"><use href="#i-cut" /></svg> Find highlights
+            <svg class="ico end"><use href="#i-next" /></svg>
+          </button>
+        </section>
+      </div>
+      <button id="recent" class="wide" hidden></button>
+      <small class="foot"
+        >Use recordings you have permission to clip. Files stay on this computer.</small
+      >
+    </main>
+    <main id="editor" hidden>
+      <div class="worktop">
+        <div>
+          <h2 id="working"></h2>
+          <small id="runInfo"></small>
+        </div>
+        <div class="row">
+          <button id="batch">Export all</button
+          ><button class="hot" id="render">
+            <svg class="ico"><use href="#i-save" /></svg> Export clip
+          </button>
+        </div>
+      </div>
+      <div class="desk">
+        <section class="panel results">
+          <div class="stripe">
+            <h2>Highlights <span id="found"></span></h2>
+            <button
+              id="manual"
+              title="Create a custom selection"
+              aria-label="Create a custom selection"
+              class="square"
+            >
+              <svg class="ico"><use href="#i-add" /></svg>
+            </button>
+          </div>
+          <div class="scroll">
+            <div id="matches"></div>
+            <div id="explain"></div>
+            <label class="batchline"
+              ><input id="include" type="checkbox" checked /> Include in batch</label
+            ><small id="warnings"></small>
+          </div>
+        </section>
+        <section class="player panel">
+          <div id="frame" class="frame">
+            <canvas id="bg" width="180" height="320"></canvas>
+            <video id="video" preload="metadata" playsinline></video>
+            <canvas id="text" width="720" height="240"></canvas>
+            <button id="paused" class="circle" aria-label="Play or pause">
+              <svg class="ico"><use href="#i-play" /></svg>
+            </button>
+          </div>
+          <div class="controls">
+            <button id="play" aria-label="Play or pause">▶</button><span id="pos">0:00</span
+            ><input
+              type="range"
+              id="seek"
+              aria-label="Scrub clip"
+              min="0"
+              max="30"
+              step=".01"
+              value="0"
+            /><span id="dur">0:28</span><button id="sound">Mute</button>
+          </div>
+          <div class="range">
+            <label>In <input id="start" aria-label="Start" /></label
+            ><button id="setA" title="Set in point at playhead">[</button
+            ><button id="setB" title="Set out point at playhead">]</button
+            ><label>Out <input id="end" aria-label="End" /></label>
+          </div>
+          <button class="link" id="compat">Build compatibility preview</button>
+        </section>
+        <section class="panel edit">
+          <div class="stripe">
+            <h2>Edit clip</h2>
+            <span class="tag">9:16 · 720p</span>
+          </div>
+          <div class="scroll">
+            <div class="tabs" id="styles">
+              <button data-style="words">Captions</button><button data-style="headline">Headline</button
+              ><button data-style="clean">Clean</button>
+            </div>
+            <div id="words">
+              <div class="stripe">
+                <span class="field">Word reveal</span
+                ><input id="reveal" type="checkbox" checked aria-label="Reveal words as spoken" />
+              </div>
+              <div id="colours"></div>
+            </div>
+            <div id="headline" hidden>
+              <label
+                >Headline<textarea
+                  id="hook"
+                  rows="3"
+                  maxlength="130"
+                  placeholder="Keep one clear line of context"
+                ></textarea>
+              </label>
+              <div id="quotes"></div>
+            </div>
+            <label id="vpos"
+              >Text position<input id="y" type="range" min="0" max="1040" step="2"
+            /></label>
+            <div id="captions">
+              <div class="stripe">
+                <span class="field">Timed lines</span
+                ><button class="link" id="addCue">+ Add line</button>
+              </div>
+              <small id="captionTip"></small>
+              <div id="cues"></div>
+              <button class="link" id="reset">Restore transcript timings</button>
+            </div>
+            <label class="desc"
+              >Post description<textarea
+                id="description"
+                rows="2"
+                maxlength="2000"
+                placeholder="Optional description and creator credit"
+              ></textarea>
+            </label>
+          </div>
+        </section>
+      </div>
+      <section class="overview panel">
+        <div class="stripe">
+          <span class="field">Stream timeline</span
+          ><small
+            ><i></i> Sound &nbsp; <i class="blue"></i> Motion &nbsp; · &nbsp; Click to mark a
+            moment</small
+          >
+        </div>
+        <canvas id="timeline" width="1800" height="85"></canvas>
+        <div class="stripe"><span id="timeA"></span><span id="timeB"></span></div>
+      </section>
+    </main>
+    <main id="exports" hidden>
+      <div class="worktop">
+        <div>
+          <h1>Exports</h1>
+          <small id="folderPath"></small>
+        </div>
+        <button id="folder">
+          <svg class="ico"><use href="#i-file" /></svg> Open folder
+        </button>
+      </div>
+      <div class="gallery" id="gallery"></div>
+    </main>
+    <dialog id="progress">
+      <div class="stripe">
+        <h2 id="task"></h2>
+        <span id="percent"></span>
+      </div>
+      <progress id="bar" max="1" value="0"></progress>
+      <p id="status" aria-live="polite"></p>
+      <button id="cancel">Stop</button>
+    </dialog>
+    <dialog id="finish">
+      <div class="stripe">
+        <h2 id="finalTitle">Clip ready</h2>
+        <button class="square" id="closeFinal" aria-label="Close">
+          <svg class="ico"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div id="finalBody"></div>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+    <script src="/main.js"></script>
+  </body>
+</html>
