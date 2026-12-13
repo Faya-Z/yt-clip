@@ -1152,3 +1152,213 @@ dialog progress {
   font-size: 12px;
   padding-left: 8px;
 }
+
+.source {
+  padding: 22px 24px;
+}
+.source .wavebox {
+  margin: 6px 0 10px;
+}
+#art {
+  height: 72px;
+}
+.ytlabel {
+  text-align: left;
+  font-size: 14px;
+}
+#youtube {
+  padding: 13px 14px;
+  font-size: 14px;
+  background: #101214;
+}
+#youtube:focus {
+  border-color: var(--hot);
+}
+#sourceHelp {
+  margin: 8px 0 0;
+  text-align: left;
+}
+#filename {
+  font-size: 17px;
+}
+#filemeta {
+  margin-bottom: 13px;
+}
+.separator {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 14px 0;
+}
+.separator:before,
+.separator:after {
+  content: "";
+  height: 1px;
+  background: #393a40;
+  flex: 1;
+}
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 2px;
+}
+.rules > div {
+  display: flex;
+  gap: 14px;
+  line-height: 1.36;
+}
+.rules b {
+  font: 12px var(--mono);
+  color: #ff8f67;
+  border: 1px solid #603c31;
+  background: #2c2320;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 33px;
+  height: 33px;
+}
+.rules strong {
+  font-size: 14px;
+}
+.rules small {
+  margin-top: 4px;
+}
+#tuning {
+  padding-bottom: 13px;
+  border-top: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+}
+#tuning fieldset {
+  margin: 12px 0;
+}
+#netNote:empty {
+  display: none;
+}
+#automatic {
+  color: #b5bac5;
+  font-size: 13px;
+  margin-top: 9px;
+}
+#automatic .signal {
+  padding: 3px 0;
+}
+#automatic .signal:before {
+  background: #71c6a5;
+}
+#more summary,
+#override summary {
+  font-size: 12px;
+  padding-top: 10px;
+}
+.signalStat {
+  color: #aeb6c5;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.signalStat b {
+  font-weight: 500;
+  color: #e9eaef;
+  text-align: right;
+}
+#sourceStatus {
+  margin-bottom: 8px;
+}
+#sourceStatus summary {
+  padding-top: 0;
+}
+#empty {
+  max-width: 800px;
+  margin: 46px auto 0;
+  padding: 32px;
+}
+#empty h2 {
+  font-size: 25px;
+}
+#empty p {
+  margin: 10px 0 15px;
+  max-width: 620px;
+}
+#empty .row {
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+#leadlist:not(:empty) {
+  margin-top: 16px;
+  border-top: 1px solid var(--edge);
+  padding-top: 20px;
+}
+#leadlist small {
+  margin: 3px 0 10px;
+}
+#leadlist a {
+  display: grid;
+  grid-template-columns: 85px 1fr auto;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #22252a;
+  margin-top: 7px;
+}
+#leadlist strong {
+  font: 13px var(--mono);
+  color: #ff966f;
+}
+#leadlist a:hover {
+  background: #2d3137;
+}
+#leadlist a small {
+  margin: 0;
+}
+@media (max-height: 830px) and (min-width: 981px) {
+  .source {
+    padding: 15px 18px;
+  }
+  #art {
+    height: 52px;
+  }
+  .startgrid .col {
+    gap: 14px;
+  }
+  .config {
+    gap: 17px;
+  }
+  .rules {
+    gap: 15px;
+  }
+  .separator {
+    margin: 10px 0;
+  }
+  #filename {
+    font-size: 16px;
+  }
+  .source .center {
+    margin: 0;
+  }
+  #filemeta {
+    margin-bottom: 10px;
+  }
+}
+@media (max-width: 760px) {
+  #leadlist a {
+    display: block;
+  }
+  #leadlist strong {
+    margin-right: 8px;
+  }
+  #leadlist small {
+    margin-top: 6px;
+  }
+  #empty {
+    padding: 18px;
+  }
+}

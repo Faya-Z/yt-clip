@@ -171,6 +171,9 @@ function makeArt() {
     c.fillStyle = "#ff8055";
   }
 }
+function videoUrl() {
+  return $("youtube").value.trim();
+}
 function speechNotice() {
   let mode = document.querySelector("[name=mode]:checked").value;
   const possible = source?.audio !== false && !inputs.sub && mode !== "signals";
@@ -184,7 +187,27 @@ function speechNotice() {
         : "<b>First scan downloads free speech tools.</b> Allow " +
           ($("model").value === "small" ? "1.7" : "1.2") +
           " GB for setup. Transcription runs on your PC.";
-  $("scan").disabled = !source;
+  const linked = !!videoUrl();
+  $("scan").disabled = !source && !linked;
+  $("signalTag").textContent = linked ? "YouTube + local" : "Local scan";
+  $("seplabel").textContent = linked ? "optional" : "or";
+  $("sourceHelp").textContent = linked
+    ? source
+      ? "Use the original file with matching YouTube timestamps."
+      : "The stream will be saved locally. Pair a file below to avoid downloading it."
+    : "A link loads the video and available signals automatically.";
+  $("unpair").hidden = !source;
+  $("netNote").textContent = linked
+    ? "YouTube tools install on first use. Available captions are used before downloading a speech model."
+    : "";
+  if (linked && !inputs.sub && mode !== "signals")
+    $("speechNote").textContent =
+      "The scan checks YouTube for replay activity, chat replay, chapters and original captions.";
+  $("automatic").innerHTML = linked
+    ? '<div class="signal">Replay graph and live chat reactions</div><div class="signal">Chapters and original captions</div><div class="signal">Audio and picture changes</div>'
+    : '<div class="signal">Speech and audio changes</div><div class="signal">Motion and scene changes</div>';
+  if (!source)
+    $("filename").textContent = linked ? "Pair a matching recording" : "Use a local recording";
 }
 const trackTypes = [
   ["chat", "Live chat", "Message spikes, distinct chatters and reactions", "CSV, JSON or JSONL"],
@@ -229,6 +252,21 @@ async function openFile(path) {
   $("path").value = source.path;
   tracks();
 }
+$("youtube").oninput = speechNotice;
+$("youtube").onkeydown = (e) => {
+  if (e.key === "Enter" && !$("scan").disabled) $("scan").click();
+};
+$("unpair").onclick = () => {
+  source = null;
+  $("path").value = "";
+  $("filename").title = "";
+  $("srcbadge").textContent = "YouTube or local";
+  $("filemeta").textContent = "MP4, MKV, MOV, WebM or M4V";
+  $("choose").querySelector("span").textContent = "Browse files";
+  $("lo").value = $("hi").value = $("markers").value = "";
+  Object.keys(inputs).forEach((k) => (inputs[k] = ""));
+  tracks();
+};
 $("choose").onclick = safe(async () => openFile((await api("pick", { kind: "source" })).path));
 $("paste").onclick = () => {
   $("pathrow").hidden = !$("pathrow").hidden;
@@ -249,11 +287,10 @@ $("note").onclick = safe(async () => {
 $("model").onchange = speechNotice;
 all("[name=mode]").forEach((r) => (r.onchange = speechNotice));
 $("scan").onclick = safe(async () => {
-  if (!source) return;
+  if (!source && !videoUrl()) return;
   const options = {
-    key: source.key,
-    count: +$("count").value,
-    aim: +$("aim").value,
+    key: source?.key,
+    youtube: videoUrl(),
     mode: document.querySelector("[name=mode]:checked").value,
     lang: $("lang").value,
     model: $("model").value,
@@ -386,15 +423,16 @@ window.addEventListener("pagehide", persistEdits);
 function loadResult(data) {
   result = data;
   edits = data.picks.map(newEdit);
-  if (!edits.length) edits.push(custom(result.lo));
+  video.pause();
   $("working").textContent = result.meta.name;
   $("runInfo").textContent = [
-    clock(result.hi - result.lo) + " scanned",
+    clock(result.hi - result.lo) + (result.media_missing ? " · YouTube signals only" : " scanned"),
     result.transcript === "None"
       ? "No transcript"
       : result.transcript + " · " + result.words.length + " words",
     result.chat ? result.chat + " chat messages" : "",
     result.heat ? result.heat + " replay points" : "",
+    result.youtube?.chapters ? result.youtube.chapters + " chapters" : "",
     result.elapsed + "s scan",
     result.cached ? result.cached + " windows reused" : "",
   ]
@@ -410,8 +448,67 @@ function loadResult(data) {
     }
   } catch {}
   show("editor");
-  choose(restored);
+  if (result.media_missing) edits = [];
+  toggleEmpty(!edits.length);
+  if (edits.length) choose(restored);
 }
+function statusLabels(r) {
+  if (!r.youtube) return "";
+  const x = r.youtube;
+  const values = [
+    ["Replay graph", x.heat ? x.heat + " samples" : "Unavailable"],
+    ["Chat replay", x.chat ? x.chat.toLocaleString() + " messages" : "Unavailable"],
+    ["Chapters", x.chapters || "Unavailable"],
+    ["YouTube captions", x.caption || "Unavailable"],
+  ];
+  return values
+    .map(([key, v]) => `<div class="signalStat"><span>${key}</span><b>${esc(v)}</b></div>`)
+    .join("");
+}
+function toggleEmpty(empty) {
+  $("empty").hidden = !empty;
+  document.querySelector(".desk").hidden = empty;
+  document.querySelector(".overview").hidden = empty;
+  $("render").hidden = empty;
+  $("batch").hidden = empty;
+  if (!empty) return;
+  video.removeAttribute("src");
+  video.load();
+  $("manualEmpty").hidden = !!result.media_missing;
+  $("emptyTitle").textContent = result.media_missing ? "Audience data only" : "No highlights selected";
+  const stats = result.selection;
+  $("emptyMessage").textContent = result.media_missing
+    ? result.youtube.media_error + " No clips were created."
+    : stats?.leads
+      ? "Checked " +
+        stats.leads +
+        " possible moments. None had enough supporting evidence and a clean ending."
+      : "There were no strong changes to investigate. No clips were created.";
+  $("evidenceStatus").innerHTML = statusLabels(result);
+  const a = result.audience || [];
+  $("leadlist").innerHTML = a.length
+    ? "<h3>Where replay activity and chat overlap</h3><small>Open a timestamp to review it on YouTube. These are unverified leads.</small>" +
+      a
+        .map(
+          (l) =>
+            `<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v=${encodeURIComponent(result.youtube.id)}&amp;t=${Math.max(0, Math.floor(l.t) - 10)}s"><strong>${clock(l.t)}</strong><span>${esc(l.chapter || "Audience spike")}</span><small>${esc(l.label)}</small></a>`,
+        )
+        .join("")
+    : "";
+}
+$("backHome").onclick = () => {
+  show("home");
+  if (result?.youtube && !videoUrl()) {
+    $("youtube").value = "https://www.youtube.com/watch?v=" + result.youtube.id;
+    speechNotice();
+  }
+};
+$("manualEmpty").onclick = () => {
+  if (!result.media_missing) {
+    toggleEmpty(false);
+    addSelection(result.lo);
+  }
+};
 function active() {
   return edits[index];
 }
@@ -435,8 +532,13 @@ function matches() {
   $("warnings").textContent =
     (c.uncertain ? "Speech is unreliable here. Check the text before using Captions. " : "") +
     result.warnings.join(" ");
+  $("sourceStatus").innerHTML = result.youtube
+    ? "<details><summary>YouTube signals</summary>" + statusLabels(result) + "</details>"
+    : "";
   $("explain").innerHTML =
     `<b>${c.score ? "Why this moment" : "Selection"} · ${clock(c.peak)}</b>` +
+    (c.chapter ? "<p>" + esc(c.chapter) + "</p>" : "") +
+    (c.ending ? "<p>" + esc(c.ending) + "</p>" : "") +
     c.signals.map((s) => `<div class="signal">${esc(s)}</div>`).join("") +
     (c.detail
       ? `<details><summary>Estimated score · ${c.score}/10</summary><p>These are estimates based on timing and activity. Check the actual exchange.</p>${["Opening", "Lead-in", "Reaction", "Clarity", "Frame size"].map((l, i) => `<div class="stripe"><span>${l}</span>${c.detail[i]} / 2</div>`).join("")}</details>`
@@ -678,6 +780,7 @@ range.oninput = () => seekTo(+range.value);
 document.addEventListener("keydown", (e) => {
   if (
     page !== "editor" ||
+    !edits.length ||
     e.target.matches("input,select,textarea,button") ||
     document.querySelector("dialog[open]")
   )
@@ -895,7 +998,7 @@ function paint(canvas, state, colour, strict = false) {
   g.restore();
 }
 function redraw(force = false, t) {
-  if (!result || page !== "editor") return;
+  if (!result || !edits.length || page !== "editor") return;
   t = t ?? relTime();
   const c = active(),
     state = textState(c, t);

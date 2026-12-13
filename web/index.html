@@ -52,24 +52,35 @@
     <main id="home" class="home">
       <div class="intro">
         <h1>Find the best moments<span>.</span></h1>
-        <p>Scan a stream, review the highlights and export captioned vertical clips.</p>
+        <p>Paste a YouTube replay or open a recording. Review only the moments that pass the checks.</p>
       </div>
       <div class="startgrid">
         <div class="col">
           <section class="source panel">
             <div class="stripe">
               <span class="eyebrow"
-                ><svg class="ico"><use href="#i-file" /></svg> Recording</span
-              ><span class="tag" id="srcbadge">Reads in place</span>
+                ><svg class="ico"><use href="#i-file" /></svg> Stream source</span
+              ><span class="tag" id="srcbadge">YouTube or local</span>
             </div>
             <div class="wavebox"><canvas width="1160" height="248" id="art"></canvas></div>
-            <div id="filename">Choose a stream recording</div>
+            <label class="ytlabel"
+              >YouTube replay<input
+                id="youtube"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="Paste a YouTube video or replay link"
+                type="text"
+            /></label>
+            <small id="sourceHelp">A link loads the video and available signals automatically.</small>
+            <div class="separator"><span id="seplabel">or</span></div>
+            <div id="filename">Use a local recording</div>
             <p id="filemeta">MP4, MKV, MOV, WebM or M4V</p>
             <div class="row center">
               <button class="bright" id="choose">
                 <svg class="ico"><use href="#i-file" /></svg><span>Browse files</span></button
               ><button class="subtle" id="paste">Paste file path</button>
             </div>
+            <button class="link" id="unpair" hidden>Remove recording</button>
             <div class="row" id="pathrow" hidden>
               <input
                 type="text"
@@ -81,10 +92,17 @@
           </section>
           <section class="panel extras">
             <div class="stripe">
-              <h2>Extra signals</h2>
-              <span class="tag">Optional</span>
+              <h2>Stream signals</h2>
+              <span class="tag" id="signalTag">Automatic</span>
             </div>
-            <div id="tracks"></div>
+            <div id="automatic">
+              <div class="signal">Replay peaks and chat reactions</div>
+              <div class="signal">Speech, audio and motion</div>
+            </div>
+            <details id="override">
+              <summary>Use your own signal files</summary>
+              <div id="tracks"></div>
+            </details>
             <details id="more">
               <summary>Markers and scan range</summary>
               <div class="row">
@@ -100,73 +118,86 @@
           <h2>
             <svg class="ico"><use href="#i-tune" /></svg> Scan settings
           </h2>
-          <div class="row">
-            <label
-              >Max clips<select id="count">
-                <option>1</option>
-                <option>3</option>
-                <option selected>5</option>
-                <option>10</option>
-                <option>20</option>
-              </select></label
-            >
-            <label
-              >Target length<select id="aim">
-                <option value="18">18 seconds</option>
-                <option value="28" selected>28 seconds</option>
-                <option value="40">40 seconds</option>
-                <option value="50">50 seconds</option>
-              </select></label
-            >
-          </div>
-          <fieldset>
-            <legend>Detection</legend>
-            <label class="choice"
-              ><input name="mode" type="radio" value="smart" checked /><span
-                ><strong>Smart scan</strong
+          <div class="rules">
+            <div>
+              <b>01</b>
+              <div>
+                <strong>Keep strong moments only</strong
                 ><small
-                  >Check the whole stream. Transcribe promising moments and sample quieter
-                  stretches.</small
-                ></span
-              ></label
-            >
-            <label class="choice"
-              ><input name="mode" type="radio" value="deep" /><span
-                ><strong>Full transcript</strong
-                ><small>Listen to every exchange. Slower, best for long conversations.</small></span
-              ></label
-            >
-            <label class="choice"
-              ><input name="mode" type="radio" value="signals" /><span
-                ><strong>Picture and sound</strong
-                ><small>Skip speech recognition. Use subtitles if supplied.</small></span
-              ></label
-            >
-          </fieldset>
-          <div id="language" class="row">
-            <label
-              >Spoken language<select id="lang">
-                <option value="">Detect automatically</option>
-                <option value="en">English</option>
-                <option value="es">Spanish</option>
-                <option value="fr">French</option>
-                <option value="de">German</option>
-                <option value="pt">Portuguese</option>
-                <option value="zh">Chinese</option>
-                <option value="ar">Arabic</option>
-                <option value="hi">Hindi</option>
-                <option value="ja">Japanese</option>
-                <option value="ko">Korean</option>
-              </select></label
-            >
-            <label
-              >Speech model<select id="model">
-                <option value="base">Base · Faster</option>
-                <option value="small">Small · Higher detail</option>
-              </select></label
-            >
+                  >Look for signals that agree. A loud noise or replay spike on its own is
+                  skipped.</small
+                >
+              </div>
+            </div>
+            <div>
+              <b>02</b>
+              <div>
+                <strong>Let the reaction finish</strong
+                ><small>Include the setup and wait for a reply, a pause or the end of the action.</small>
+              </div>
+            </div>
+            <div>
+              <b>03</b>
+              <div>
+                <strong>Choose the count automatically</strong
+                ><small
+                  >Remove overlaps and repeats. If nothing qualifies, the shortlist stays empty.</small
+                >
+              </div>
+            </div>
           </div>
+          <details id="tuning">
+            <summary>Transcription settings</summary>
+            <fieldset>
+              <legend>Detection</legend>
+              <label class="choice"
+                ><input name="mode" type="radio" value="smart" /><span
+                  ><strong>Smart scan</strong
+                  ><small
+                    >Check the whole stream. Transcribe promising moments and sample quieter
+                    stretches.</small
+                  ></span
+                ></label
+              >
+              <label class="choice"
+                ><input name="mode" type="radio" value="deep" checked /><span
+                  ><strong>Full transcript · Recommended</strong
+                  ><small>Listen to every exchange. Slower, best for long conversations.</small></span
+                ></label
+              >
+              <label class="choice"
+                ><input name="mode" type="radio" value="signals" /><span
+                  ><strong>Picture and sound</strong
+                  ><small>Skip speech recognition. Use subtitles if supplied.</small></span
+                ></label
+              >
+            </fieldset>
+            <div id="language" class="row">
+              <label
+                >Spoken language<select id="lang">
+                  <option value="">Detect automatically</option>
+                  <option value="en">English</option>
+                  <option value="es">Spanish</option>
+                  <option value="fr">French</option>
+                  <option value="de">German</option>
+                  <option value="pt">Portuguese</option>
+                  <option value="zh">Chinese</option>
+                  <option value="ar">Arabic</option>
+                  <option value="hi">Hindi</option>
+                  <option value="ja">Japanese</option>
+                  <option value="ko">Korean</option>
+                </select></label
+              >
+              <label
+                >Speech model<select id="model">
+                  <option value="base">Base · Faster</option>
+                  <option value="small" selected>Small · Higher detail</option>
+                </select></label
+              >
+            </div>
+          </details>
           <div class="notice" id="speechNote"></div>
+          <div class="notice" id="netNote"></div>
           <button id="scan" class="hot" disabled>
             <svg class="ico"><use href="#i-cut" /></svg> Find highlights
             <svg class="ico end"><use href="#i-next" /></svg>
@@ -175,7 +206,7 @@
       </div>
       <button id="recent" class="wide" hidden></button>
       <small class="foot"
-        >Use recordings you have permission to clip. Files stay on this computer.</small
+        >Use recordings you have permission to clip. Processing and exports stay on your PC.</small
       >
     </main>
     <main id="editor" hidden>
@@ -191,6 +222,18 @@
           </button>
         </div>
       </div>
+      <section id="empty" class="panel" hidden>
+        <div class="emptyText">
+          <h2 id="emptyTitle">No highlights selected</h2>
+          <p id="emptyMessage"></p>
+        </div>
+        <div id="evidenceStatus"></div>
+        <div id="leadlist"></div>
+        <div class="row">
+          <button id="backHome">New scan</button
+          ><button id="manualEmpty">Select a range manually</button>
+        </div>
+      </section>
       <div class="desk">
         <section class="panel results">
           <div class="stripe">
@@ -207,6 +250,7 @@
           <div class="scroll">
             <div id="matches"></div>
             <div id="explain"></div>
+            <div id="sourceStatus"></div>
             <label class="batchline"
               ><input id="include" type="checkbox" checked /> Include in batch</label
             ><small id="warnings"></small>

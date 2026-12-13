@@ -36,7 +36,7 @@ FF = [
 LOCAL = ["-protocol_whitelist", "file", "-threads", "3"]
 HZ = 4
 W, H, STRIP = 720, 1280, 240
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def digest(data):

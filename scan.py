@@ -11,6 +11,7 @@ from pathlib import Path
 import evidence
 import media
 import moments
+import youtube_source as youtube
 from media import (
     CACHE,
     HOME,
@@ -203,22 +204,64 @@ def sidecar(value, kinds):
     return p
 
 
+def span_covers(ranges, c):
+    """Coverage can straddle the overlap of two transcription windows."""
+    left = c["start"]
+    for a, b in ranges:
+        if a <= left:
+            left = max(left, b)
+    return left >= c["end"]
+
+
 def scan(meta, p, stop, progress):
     began = time.monotonic()
     CACHE.mkdir(parents=True, exist_ok=True)
-    unchanged(meta)
+    if meta:
+        unchanged(meta)
+    url = p.get("youtube", "").strip()
+    yt = {}
+    lag = media.number(p.get("lag", 3))
+    if not -60 <= lag <= 60:
+        raise ValueError("Choose a reasonable chat delay.")
+    if url:
+        if p.get("setup") is not True:
+            raise ValueError("Enable YouTube tools for this scan.")
+        meta, yt = youtube.load(
+            url, meta, p.get("lang", ""), stop, progress, p.get("refresh") is True
+        )
+        outer = progress
+        progress = lambda v, t: outer(0.34 + v * 0.66, t)
+    if not meta and not yt:
+        raise ValueError("Paste a YouTube video link or choose a local file.")
+    duration = meta["duration"] if meta else yt["duration"]
     lo = evidence.seconds(p.get("lo") or 0)
-    hi = evidence.seconds(p.get("hi") or meta["duration"])
-    if not (0 <= lo < hi <= meta["duration"] + 0.001 and hi - lo >= 1):
+    hi = evidence.seconds(p.get("hi") or duration)
+    if not (0 <= lo < hi <= duration + 0.001 and hi - lo >= 1):
         raise ValueError("Check the start and end of the recording range.")
-    hi = min(hi, meta["duration"])
-    count, aim = int(p.get("count", 3)), int(p.get("aim", 28))
-    if not (1 <= count <= 20 and 15 <= aim <= 50):
-        raise ValueError("Choose 1–20 highlights of 15–50 seconds.")
-    focus = p.get("mode", "smart")
+    hi = min(hi, duration)
+    if not meta:
+        # The audience map is useful for a manual check but can never be exported.
+        return dict(
+            meta=dict(name=yt["title"], duration=duration),
+            youtube=youtube.status(yt),
+            audience=youtube.audience_leads(yt, lo, hi, lag),
+            media_missing=True,
+            picks=[],
+            warnings=yt["warnings"],
+            words=[],
+            lo=lo,
+            hi=hi,
+            wave=[[], []],
+            cached=0,
+            elapsed=round(time.monotonic() - began, 2),
+            transcript=yt["caption"] or "None",
+            chat=sum(v[0] for v in yt["chat"].values()),
+            heat=len(yt["heat"]),
+        )
+    focus = p.get("mode", "deep")
     if focus not in ("smart", "deep", "signals"):
         raise ValueError("Unknown speech mode.")
-    model = p.get("model", "base")
+    model = p.get("model", "small")
     if model not in MODELS:
         raise ValueError("Choose a supported speech model.")
     lang = p.get("lang", "")
@@ -229,14 +272,25 @@ def scan(meta, p, stop, progress):
     cp = sidecar(p.get("chat"), (".csv", ".json", ".jsonl", ".ndjson"))
     rp = sidecar(p.get("heat"), (".csv", ".json", ".jsonl"))
     progress(0.005, "Reading stream timing and optional evidence")
-    chat = evidence.chat(cp, lo, hi, media.number(p.get("lag", 3)), stop) if cp else {}
-    heat = evidence.replay(rp, lo, hi) if rp else []
-    words = [w for w in evidence.subtitles(sub) if lo <= w[0] and w[1] <= hi] if sub else []
-    if sub and not words:
-        raise ValueError("No subtitles inside this range. Check the timestamps.")
-    speech = meta["audio"] and not sub and focus != "signals"
+    chat, heat, words = youtube.local_signals(yt, lo, hi, lag)
+    if cp:
+        chat = evidence.chat(cp, lo, hi, lag, stop)
+    if rp:
+        heat = evidence.replay(rp, lo, hi)
+    if sub:
+        words = [w for w in evidence.subtitles(sub) if lo <= w[0] and w[1] <= hi]
+        if not words:
+            raise ValueError("No subtitles inside this range. Check the timestamps.")
+    caption = "Subtitles" if sub else yt.get("caption", "") if words else ""
+    speech = meta["audio"] and not words and focus != "signals"
     spans = []
-    warnings = []
+    warnings = list(yt.get("warnings", []))
+    if url and not heat:
+        warnings.append("No replay graph was available for this video.")
+    if url and not chat and not any("Chat replay" in t for t in warnings):
+        warnings.append("No chat replay in the selected range.")
+    if meta["h"] < 360:
+        warnings.append("Low-resolution input. Check sharpness before exporting.")
     if speech and not installed(model):
         if p.get("setup") is not True:
             raise ValueError(
@@ -254,7 +308,7 @@ def scan(meta, p, stop, progress):
     if speech:
         progress(0.61, "Looking for likely moments and sampling quieter sections")
         leads = moments.seeds(data, lo, [], chat, heat, marks)
-        spans = [(lo, hi)] if focus == "deep" else moments.speech_ranges(leads, lo, hi, count)
+        spans = [(lo, hi)] if focus == "deep" else moments.speech_ranges(leads, lo, hi)
         tracks = transcribe(
             meta, spans, lang, model, stop, lambda v, t: progress(0.62 + 0.26 * v, t)
         )
@@ -262,27 +316,35 @@ def scan(meta, p, stop, progress):
     progress(0.955, "Finding complete exchanges and removing overlaps")
     if stop.is_set():
         raise Cancelled("Scan stopped.")
-    picks = moments.rank(data, lo, hi, words, chat, heat, marks, count, aim, meta["fh"] >= 400)
+    report = {}
+
+    def shortlist():
+        return moments.rank(
+            data, lo, hi, words, chat, heat, marks, framing=meta["fh"] >= 400, report=report
+        )
+
+    picks = shortlist()
     if speech:
         # Always cover the entire final edit even if a lead was outside the first pass.
         extra = [
             (max(lo, c["start"] - 1), min(hi, c["end"] + 1))
             for c in picks
-            if not any(a <= c["start"] and c["end"] <= b for a, b in normalize(spans))
+            if not span_covers(normalize(spans), c)
         ]
         if extra:
             tracks += transcribe(
                 meta, extra, lang, model, stop, lambda v, t: progress(0.96 + 0.03 * v, t)
             )
             words = combine(tracks)
-            for c in picks:
-                inside = [w for w in words if c["start"] <= w[0] < c["end"]]
-                c["speech"] = len(inside)
-                c["quotes"] = moments.quotes(inside, c["peak"])
-                c["uncertain"] = moments.unreliable(inside)
-                c["review"] = c["uncertain"] or any(
-                    w[3] is not None and w[3] < 0.55 for w in inside
-                )
+            spans.extend(extra)
+            picks = shortlist()
+            covered = normalize(spans)
+            picks = [c for c in picks if span_covers(covered, c)]
+            report["kept"] = len(picks)
+    for pick in picks:
+        pick["chapter"] = next(
+            (name for sec, name in reversed(yt.get("chapters", [])) if sec <= pick["peak"]), ""
+        )
     if speech and any(c.get("review") for c in picks):
         warnings.append(
             "Check uncertain or repeated speech before exporting. Amber lines need review."
@@ -292,7 +354,7 @@ def scan(meta, p, stop, progress):
             "No transcript. Add your own text, supply SRT/VTT or scan with speech enabled."
         )
     if not picks:
-        warnings.append("No clear peaks. Add a timestamp or select a range on the timeline.")
+        warnings.append("No moment cleared both the evidence and ending checks.")
     if meta["tracks"] > 1:
         warnings.append("Using the first audio track.")
     unchanged(meta)
@@ -306,11 +368,13 @@ def scan(meta, p, stop, progress):
         cached=hits,
         windows=total,
         elapsed=round(time.monotonic() - began, 2),
-        transcript="Subtitles" if sub else "Whisper " + model if speech else "None",
+        transcript=caption or ("Whisper " + model if speech else "None"),
+        youtube=youtube.status(yt) if yt else None,
+        selection=report,
         warnings=warnings,
         chat=sum(v[0] for v in chat.values()),
         heat=len(heat),
         markers=marks,
         mode=focus,
-        coverage=normalize(spans) if speech else [(lo, hi)] if sub else [],
+        coverage=normalize(spans) if speech else [(lo, hi)] if words else [],
     )

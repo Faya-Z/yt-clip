@@ -26,3 +26,4 @@ __pycache__/
 *.onnx
 *.zip
 .ruff_cache/
+/.youtube/

@@ -118,22 +118,23 @@ class Signals(Temporary):
         flat["db"] = [-50] * 1000
         flat["db"][100:118] = [-1] * 18
         self.assertEqual(moments.rank(flat, 0, 250, [], {}, [], []), [])
-        r = moments.rank(flat, 0, 250, [], {40: [40, 24, 12]}, [(184, 0.98)], [49], 3)
-        self.assertCountEqual([c["peak"] for c in r], [49, 121.5, 184])
-        for a, b in zip(
-            sorted(r, key=lambda x: x["start"]), sorted(r, key=lambda x: x["start"])[1:]
-        ):
-            self.assertLessEqual(a["end"], b["start"])
+        # Isolated chat, replay or marker leads must not create filler.
+        r = moments.rank(flat, 0, 250, [], {40: [40, 24, 12]}, [(184, 0.98)], [49])
+        self.assertEqual(r, [])
 
     def test_dialogue(self):
         words = [
+            [91, 92, "This", 0.93],
+            [92, 93, "is", 0.93],
+            [93, 93.5, "it.", 0.94],
             [99, 99.8, "What", 0.96],
             [99.8, 100.2, "happened?", 0.8],
             [101, 101.5, "We", 0.97],
             [101.5, 101.9, "won!", 0.92],
         ]
         data = {"m": [1] * 800, "db": [-24] * 800}
-        r = moments.rank(data, 0, 200, words, {}, [], [])
+        self.assertEqual(moments.rank(data, 0, 200, words, {}, [], []), [])
+        r = moments.rank(data, 0, 200, words, {33: [22, 21, 10]}, [], [])
         self.assertEqual(len(r), 1)
         self.assertIn("Question and reply", r[0]["signals"])
         self.assertIn("We won!", r[0]["quotes"])
@@ -196,10 +197,17 @@ class MediaTests(Temporary):
             for cached in (0, 2):
                 data = scan.scan(meta, dict(mode="signals"), self.stop, lambda *_: None)
                 self.assertEqual(data["cached"], cached)
-                self.assertEqual(len(data["picks"]), 3)
-                for t in (86, 324, 590):
+                # The silent change at 324s needs independent support.
+                self.assertEqual(len(data["picks"]), 2)
+                for t in (86, 590):
                     self.assertTrue(any(p["start"] <= t <= p["end"] for p in data["picks"]))
                 self.assertTrue(all(not p["start"] <= 190 <= p["end"] for p in data["picks"]))
+            heat = self.write("heat.csv", "time,value\n324,1.0\n")
+            supported = scan.scan(
+                meta, dict(mode="signals", heat=str(heat)), self.stop, lambda *_: None
+            )
+            self.assertEqual(len(supported["picks"]), 3)
+            self.assertTrue(any(p["start"] <= 324 <= p["end"] for p in supported["picks"]))
             self.assertEqual(len(list(self.folder.rglob("*.mp4"))), 1)
 
     def test_timed_overlay_and_audio(self):

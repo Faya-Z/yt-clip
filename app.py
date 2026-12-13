@@ -89,7 +89,11 @@ def current(key):
 def verified(p):
     meta = current(p["key"])
     saved = read_json(LAST)
-    if saved["meta"]["key"] != meta["key"] or p.get("scan") != saved["id"]:
+    if (
+        saved.get("media_missing")
+        or saved["meta"]["key"] != meta["key"]
+        or p.get("scan") != saved["id"]
+    ):
         raise ValueError("This selection belongs to an earlier scan. Reopen the latest results.")
     return meta, interval(meta, p, (saved["lo"], saved["hi"]))
 
@@ -98,6 +102,12 @@ def scan_action(meta, p, report):
     result = scan.scan(meta, p, CANCEL, report)
     result["id"] = uuid.uuid4().hex
     result["options"] = p
+    if result.get("youtube"):
+        # Only the canonical public video ID belongs in the saved session.
+        result["options"]["youtube"] = "https://www.youtube.com/watch?v=" + result["youtube"]["id"]
+    if not result.get("media_missing"):
+        with LOCK:
+            META[result["meta"]["key"]] = result["meta"]
     save_json(LAST, result)
     return result
 
@@ -236,6 +246,7 @@ def render_action(p, report):
             id=key,
             version=media.VERSION,
             source_id=meta["key"],
+            youtube_id=meta.get("youtube_id"),
             file=meta["name"],
             start=a,
             end=b,
@@ -305,12 +316,14 @@ def command(cmd, p):
     if cmd == "resume":
         saved = read_json(LAST)
         meta = saved["meta"]
+        if saved.get("media_missing"):
+            return saved
         unchanged(meta)
         with LOCK:
             META[meta["key"]] = meta
         return saved
     if cmd == "scan":
-        m = current(p["key"])
+        m = current(p["key"]) if p.get("key") else None
         return launch(cmd, lambda progress: scan_action(m, p, progress))
     if cmd == "preview":
         return launch(cmd, lambda progress: preview_action(p, progress))
