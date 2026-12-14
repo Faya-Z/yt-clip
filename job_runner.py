@@ -10,6 +10,22 @@ import reviewed_batch as render
 import youtube_source as yt
 ROOT=Path(__file__).resolve().parent
 class Pause(Exception):pass
+class EditorialRejected(ValueError):pass
+
+# Only fixed validation messages enter logs. Never expose arbitrary response text.
+EDITORIAL_ERRORS=frozenset({
+    'wrong response identity','invalid decision','invalid block decision','invalid event',
+    'event outside reviewed scope','missing event rationale','invalid priority','missing evidence',
+    'invalid evidence reference','evidence outside block','evidence unrelated in time',
+    'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
+    'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
+    'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.'
+})
+def editorial_error(exc):
+    if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
+    return str(exc) if str(exc) in EDITORIAL_ERRORS else type(exc).__name__
+
 
 def emit(s):print(s,flush=True)
 write=cloud.atomic_json
@@ -105,9 +121,15 @@ class RequestBudget:
             raw=self(session,model,content,instructions)
             write(dest,dict(request_sha256=key,raw=raw))
         try:commit(raw)
-        except (ValueError,cloud.CloudError,KeyError,TypeError):
-            # Invalid model decisions must not get stuck in a recovery loop.
-            dest.unlink(missing_ok=True);raise
+        except (ValueError,cloud.CloudError,KeyError,TypeError) as exc:
+            # Keep rejected output locally for diagnosis, not as a valid decision.
+            # Write before removing pending so interruption cannot lose the response.
+            detail=editorial_error(exc)
+            checksum=hashlib.sha256(raw.encode()).hexdigest()
+            attempt=next(r['attempt'] for r in reversed(self.entries) if r.get('request_sha256')==key and r.get('response_sha256')==checksum and r.get('status')=='received')
+            write(self.root/'rejected'/f'{attempt:06}.json',dict(attempt=attempt,request_sha256=key,response_sha256=checksum,reason=detail,raw=raw))
+            dest.unlink(missing_ok=True)
+            raise EditorialRejected('Editorial response rejected: '+detail+'. Saved in requests/rejected; no automatic retry.') from None
         # On disk I/O failure or interruption the verified response remains recoverable.
         dest.unlink(missing_ok=True)
 
@@ -266,6 +288,8 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
                 edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
             mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
         summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
+    except EditorialRejected as exc:
+        summary.update(status='paused',reason=str(exc));return summary
     except (Pause,cloud.CloudError) as exc:
         summary.update(status='paused' if isinstance(exc,Pause) else 'cloud_stopped',reason=str(exc));return summary
     except KeyboardInterrupt:
