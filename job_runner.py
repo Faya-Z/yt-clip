@@ -1,0 +1,304 @@
+"""V6.1 local URL-to-preview runner. Authorized sources only; no paid fallback."""
+from __future__ import annotations
+import argparse, contextlib, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
+from pathlib import Path
+import pipeline as p
+import cloud_editor as cloud
+import account_store
+import edit_job as edit
+import reviewed_batch as render
+import youtube_source as yt
+ROOT=Path(__file__).resolve().parent
+class Pause(Exception):pass
+
+def emit(s):print(s,flush=True)
+write=cloud.atomic_json
+read=p.load
+def fingerprint(obj):return hashlib.sha256(json.dumps(obj,sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
+def valid_int(v,a,b):return type(v) is int and a<=v<=b
+
+@contextlib.contextmanager
+def locked(root):
+    root.mkdir(parents=True,exist_ok=True)
+    with (root/'.job.lock').open('a+b') as f:
+        f.seek(0,2)
+        if f.tell()==0:f.write(b'0');f.flush()
+        f.seek(0)
+        try:
+            if os.name=='nt':
+                import msvcrt;msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl;fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:raise Pause('Job already running.') from None
+        try:yield
+        finally:
+            f.seek(0)
+            if os.name=='nt':msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(f,fcntl.LOCK_UN)
+
+@contextlib.contextmanager
+def cloud_session(saved=False):
+    # Serialize local OAuth/refresh/revocation across jobs and the benchmark.
+    with locked(p.STATE_DIR):
+        if saved:
+            store=account_store.Store(p.STATE_DIR);session=None
+            try:
+                session=store.load();models=store.verify(session)
+                # Reuse this verified model listing for model selection below.
+                session.models=lambda:models
+                yield session
+            except cloud.CloudError as exc:
+                store.failed(session,exc);raise
+            finally:
+                if session:session.clear()
+        else:
+            session=cloud.sign_in(p.STATE_DIR)
+            try:yield session
+            finally:
+                if not cloud.end_session(session):emit('Session cleared; remote revocation not confirmed. Manage login connections in ChatGPT settings.')
+
+
+class RequestBudget:
+    """Persist attempts before dispatch. A request count is not a usage estimate."""
+    def __init__(self,root,limit,total_limit,request=None,stop_path=None):
+        if not valid_int(limit,1,100) or not valid_int(total_limit,1,500):raise ValueError('Invalid request cap')
+        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+        self.limit=limit;self.total_limit=total_limit;self.stop_path=Path(stop_path) if stop_path else None;self.used=0;self.request=request or cloud.respond;self.entries=[]
+        for f in sorted(self.root.glob('*.json')):
+            r=read(f);i=len(self.entries)+1
+            if f.name!=f'{i:06}.json' or r['attempt']!=i or r['status'] not in ('submitted','received','failed','interrupted'):raise ValueError('Invalid request journal')
+            self.entries.append(r)
+    @property
+    def remaining(self):return 0 if self.stop_path and self.stop_path.exists() else max(0,min(self.limit-self.used,self.total_limit-len(self.entries)))
+    @property
+    def recoverable(self):
+        # Only exact request-bound pending records can actually be committed by editorial().
+        # Allow one attempt to recover with zero allowance; __call__ still blocks all new requests.
+        return not (self.stop_path and self.stop_path.exists()) and any((self.root/'pending').glob('*.json'))
+    def summary(self):
+        return dict(run_attempts=self.used,job_attempts=len(self.entries),remaining_this_run=self.remaining,job_attempt_cap=self.total_limit,reported_tokens={k:sum(r.get('usage',{}).get(k,0) for r in self.entries) for k in ('input_tokens','output_tokens','total_tokens')},usage_records=sum(bool(r.get('usage')) for r in self.entries))
+    def __call__(self,session,model,content,instructions):
+        if not self.remaining:raise Pause('Request cap reached.')
+        i=len(self.entries)+1;dest=self.root/f'{i:06}.json'
+        payload=dict(model=model,content=content,instructions=instructions)
+        row=dict(attempt=i,model=model,request_sha256=fingerprint(payload),images=sum(c['type']=='input_image' for c in content),created=int(time.time()),status='submitted')
+        if dest.exists():raise ValueError('Attempt exists')
+        write(dest,row);self.entries.append(row);self.used+=1
+        def usage(d):
+            row['usage']={k:v for k,v in d.items() if k in ('input_tokens','output_tokens','total_tokens') and type(v) is int and v>=0};write(dest,row)
+        try:
+            raw=self.request(session,model,content,instructions,usage_observer=usage)
+            row.update(status='received',response_sha256=hashlib.sha256(raw.encode()).hexdigest());write(dest,row);return raw
+        except BaseException as exc:
+            row.update(status='interrupted' if isinstance(exc,KeyboardInterrupt) else 'failed',error_category=type(exc).__name__);write(dest,row);raise
+    def editorial(self,session,model,content,instructions,commit):
+        """Recover a completed but not yet committed response; never bypass validation."""
+        if self.stop_path and self.stop_path.exists():raise Pause('Pause requested.')
+        key=fingerprint(dict(model=model,content=content,instructions=instructions))
+        dest=self.root/'pending'/f'{key}.json'
+        if dest.exists():
+            if dest.stat().st_size>cloud.MAX_RESPONSE*4:raise ValueError('Oversized pending response')
+            record=read(dest);raw=record['raw'];checksum=hashlib.sha256(raw.encode()).hexdigest()
+            if record.get('request_sha256')!=key or not any(r.get('request_sha256')==key and r.get('status')=='received' and r.get('response_sha256')==checksum for r in self.entries):raise ValueError('Pending response identity mismatch')
+            emit('Recovered a previously received response; no new cloud request.')
+        else:
+            raw=self(session,model,content,instructions)
+            write(dest,dict(request_sha256=key,raw=raw))
+        try:commit(raw)
+        except (ValueError,cloud.CloudError,KeyError,TypeError):
+            # Invalid model decisions must not get stuck in a recovery loop.
+            dest.unlink(missing_ok=True);raise
+        # On disk I/O failure or interruption the verified response remains recoverable.
+        dest.unlink(missing_ok=True)
+
+
+def model_for(session,requested=None):
+    models=session.models()
+    if requested:
+        if not any(m['slug']==requested for m in models):raise Pause('Selected model unavailable; no downgrade.')
+        return requested
+    def norm(x):return re.sub('[^a-z0-9]','',x.casefold())
+    chosen=[m for m in models if norm(m['display_name']) in ('gpt63astra','gpt63astrastandard') or norm(m['slug']) in ('gpt63astra','gpt63astrastandard')]
+    if len(chosen)!=1:
+        emit('Advertised models: '+', '.join(m['display_name']+' ('+m['slug']+')' for m in models))
+        raise Pause('Cannot uniquely match GPT-6.3 Astra; choose an explicit advertised model slug.')
+    return chosen[0]['slug']
+
+def plan_pages(m,ledger,max_seconds,local=False):
+    """Distinct event hypotheses, paginated; budget omissions not rejections."""
+    p.v43.assert_identity(m,'package_id');p.v43.assert_identity(ledger,'ledger_id')
+    if not ledger['review_complete'] or ledger['package_id']!=m['package_id'] or ledger['video_id']!=m['video_id']:raise ValueError('Incomplete discovery')
+    if not valid_int(max_seconds,60,3600):raise ValueError('Invalid media cap')
+    dur=m['duration'];cap=max_seconds if local else min(max_seconds,dur*.89)
+    chosen=[];deferred=[];dupes=[];pages=[];current=[];total=0;page_seconds=0
+    for i,e in sorted(enumerate(ledger['events']),key=lambda x:(x[1]['priority']!='high',x[1]['event_time'],x[0])):
+        a,b,t=(e[k] for k in ('start','end','event_time'))
+        if not all(p.v43.number(x) for x in (a,b,t)) or not 0<=a<=t<b<=dur or not 8<=b-a<=90:raise ValueError('Invalid event')
+        if any(abs(t-x['event_time'])<8 or min(b,x['end'])-max(a,x['start'])>.65*min(b-a,x['end']-x['start']) for x in chosen):dupes.append(i);continue
+        charge=min(dur,b+15)-max(0,a-15)+2
+        if total+charge>cap:deferred.append(i);continue
+        if len(current)==6 or page_seconds+charge>540:pages.append(current);current=[];page_seconds=0
+        current.append(dict(clip_id=f'c{len(chosen):04}',start=a,end=b));total+=charge;page_seconds+=charge;chosen.append(dict(event_index=i,start=a,end=b,event_time=t))
+    if current:pages.append(current)
+    return dict(schema=1,video_id=m['video_id'],ledger_id=ledger['ledger_id'],max_seconds=max_seconds,conservative_seconds=round(total,3),chosen=chosen,deferred=deferred,duplicates=dupes,pages=[dict(schema=1,video_id=m['video_id'],duration=dur,language='',items=items) for items in pages])
+
+def archive_info(path):
+    with zipfile.ZipFile(path) as z:
+        if z.getinfo('replay.json').file_size>1024**2:raise ValueError('Oversized manifest')
+        m=json.loads(z.read('replay.json'))
+    yt.watch(m['video_id']);return m
+
+def copy_atomic(src,dest):
+    with tempfile.TemporaryDirectory(dir=dest.parent,prefix='.copy-') as tmp:
+        f=Path(tmp)/dest.name;shutil.copyfile(src,f);os.replace(f,dest)
+
+def call(args):return subprocess.call([sys.executable,*map(str,args)],cwd=ROOT)
+
+def prepare_source(root,vid,bundle=None):
+    source=root/'source.zip';job=root/'discovery';new_source=not source.exists()
+    if bundle is not None and archive_info(bundle)['video_id']!=vid:raise ValueError('Wrong replay')
+    if source.exists():
+        if bundle is not None and p.digest(source)!=p.digest(bundle):raise ValueError('Source changed; use new job')
+    elif bundle is not None:copy_atomic(bundle,source)
+    else:
+        out=root/'collection';call([ROOT/'Collector_V4/replay_collect.py',yt.watch(vid),'--output',out,'--skip-chat'])
+        found=[]
+        for f in (out/vid).glob(f'StreamCut_Replay_{vid}_*.zip'):
+            try:
+                m=archive_info(f)
+                if m['video_id']==vid and m['status'] in ('complete','partial') and any(r['usable'] for r in m['inputs'].values()):found.append((f,m))
+            except (OSError,ValueError,KeyError,zipfile.BadZipFile):continue
+        if not found:raise Pause('No usable replay evidence. Collection diagnostics retained.')
+        f,m=max(found,key=lambda pair:(sum(r['usable'] for r in pair[1]['inputs'].values()),pair[1]['status']=='complete',pair[0].stat().st_mtime_ns));copy_atomic(f,source)
+    if archive_info(source)['video_id']!=vid:raise ValueError('Wrong saved replay')
+    if not job.exists():
+        try:p.prepare_job(source,job,expected=vid)
+        except Exception:
+            if new_source and not job.exists():source.unlink(missing_ok=True)
+            raise
+    state,_,_=p.job_scope(job)
+    if state['source_sha256']!=p.digest(source):raise ValueError('Saved source changed')
+    return job
+
+def complete_footage(path,plan):
+    if not path.is_file():return False
+    with zipfile.ZipFile(path) as z:
+        if len(z.infolist())>13 or sum(i.file_size for i in z.infolist())>65*1024**2 or len(set(z.namelist()))!=len(z.namelist()):raise ValueError('Unexpected footage archive')
+        r=json.loads(z.read('footage.json'))
+        if r['plan_sha256']!=fingerprint(plan) or r['video_id']!=plan['video_id']:raise ValueError('Wrong footage plan')
+        if r['status']!='complete':return False
+        if z.testzip():raise ValueError('Corrupt footage')
+    return True
+
+def collect_page(root,plan,local=None):
+    root.mkdir(parents=True,exist_ok=True);path=root/'plan.json';marker=root/'media_attempt.json';out=root/'collection';vid=plan['video_id']
+    if path.exists() and read(path)!=plan:raise ValueError('Plan changed')
+    if not path.exists():write(path,plan)
+    footage=out/vid/f'StreamCut_Footage_{vid}.zip'
+    if complete_footage(footage,plan):return footage
+    if marker.exists():raise Pause('Earlier media request incomplete. Diagnostics and cache retained; no automatic retry or fallback.')
+    write(marker,dict(plan_sha256=fingerprint(plan),status='submitted'))
+    args=[ROOT/'Collector_V4/media_collect_v46.py','--plan',path,'--output',out,'--max-mib','96']
+    if local is not None:args+=['--local',local]
+    code=call(args);ok=complete_footage(footage,plan);write(marker,dict(plan_sha256=fingerprint(plan),status='complete' if ok else 'stopped',exit_code=code))
+    if not ok:raise Pause('Selective footage incomplete. No retry or alternate transport.')
+    return footage
+
+def bind(path,value):
+    if path.exists() and read(path)!=value:raise ValueError('Saved identity differs')
+    if not path.exists():write(path,value)
+
+def prepare_edit(root,footage,plan,signals=None):
+    dest=root/'editing';record=root/'editing_identity.json'
+    bind(record,dict(footage_sha256=p.digest(footage),plan_sha256=fingerprint(plan),signals_sha256=p.digest(signals) if signals else None))
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=root,prefix='.edit-') as tmp:
+            stage=Path(tmp)/'editing';args=[ROOT/'Collector_V4/edit_review_v46.py',footage,'--plan',root/'plan.json','--output',stage]
+            if signals:args+=['--signals',signals]
+            if call(args):raise Pause('Editing preparation failed. Source retained.')
+            edit.scope(stage);os.rename(stage,dest)
+    edit.scope(dest);return dest
+
+def preview_page(root,decisions,footage):
+    dest=root/'previews';bind(root/'preview_identity.json',dict(footage_sha256=p.digest(footage),decisions_sha256=fingerprint(decisions)))
+    if not dest.exists():render.prepare(footage,decisions,dest)
+    m=read(dest/'manifest.json')
+    for c in m['clips']:
+        if p.digest(p.safe_file(dest,c['file']))!=c['sha256']:raise ValueError('Preview changed')
+    return dest/'manifest.json'
+
+def review_html(root,summary):
+    cards=[]
+    for f in sorted(root.glob('page_*/previews/manifest.json')):
+        for c in read(f)['clips']:
+            rel=(f.parent/c['file']).relative_to(root).as_posix();title=html.escape(c.get('title',c['clip_id']))
+            opts=''.join(f'<li><textarea readonly rows="2" onclick="this.select()">{html.escape(x)}</textarea></li>' for x in c['captions'])
+            cards.append(f'<article><h2>{title}</h2><p>{c["start"]:.2f}s – {c["end"]:.2f}s · proposed</p><video controls preload="metadata" src="{html.escape(rel,quote=True)}"></video><ol>{opts}</ol></article>')
+    page='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StreamCut previews</title><style>body{background:#17191e;color:#f2f2f2;font:16px system-ui;max-width:1000px;margin:auto;padding:24px}article{background:#282b34;padding:20px;border-radius:12px;margin:18px 0}video{width:min(100%,640px);display:block}textarea{background:#17191d;color:inherit;width:95%;border:1px solid #53565d;border-radius:5px;padding:8px;font:inherit}li{margin:7px 0}p{color:#bfc5d1}</style><h1>StreamCut · review previews</h1>'''
+    page+=f'<p>Status: {html.escape(summary["status"])}. Deferred events: {summary.get("deferred_events","unknown")}. Research previews only; evidence may have gaps.</p>'+''.join(cards)
+    if not cards:page+='<p>No clip previews produced yet. A paused or insufficient-evidence job is not proof that the replay has no worthwhile moments.</p>'
+    (root/'Review.html').write_text(page+'</html>',encoding='utf-8')
+
+def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
+    root=Path(root).resolve();job=prepare_source(root,vid,bundle)
+    bind(root/'settings.json',dict(schema=1,video_id=vid,model=model,max_seconds=max_seconds,local_sha256=p.digest(local) if local else None))
+    summary=dict(schema=1,video_id=vid,status='in_progress',previews=0)
+    try:
+        progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
+        while not progress['review_complete']:
+            if not budget.remaining and not budget.recoverable:raise Pause('Discovery paused at request cap.')
+            progress=p.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
+        _,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets));pages=plan_pages(m,ledger,max_seconds,local is not None)
+        bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
+        if not pages['pages']:
+            summary['status']='media_budget_deferred' if pages['deferred'] else 'no_media_candidates';return summary
+        signals=next(iter(sorted((job/'review'/'sources').glob('StreamCut_Signals_*.zip'))),None)
+        if signals:
+            with zipfile.ZipFile(signals) as z:
+                if 'signals.json' not in z.namelist():signals=None
+        for i,plan in enumerate(pages['pages'],1):
+            page=root/f'page_{i:03}'
+            if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
+            emit(f'Media and editing {i}/{len(pages["pages"])}')
+            footage=collect_page(page,plan,local);evidence=prepare_edit(page,footage,plan,signals)
+            while edit.finish(evidence,allow_partial=True)['status']!='proposed':
+                if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
+                edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+            mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
+        summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
+    except (Pause,cloud.CloudError) as exc:
+        summary.update(status='paused' if isinstance(exc,Pause) else 'cloud_stopped',reason=str(exc));return summary
+    except KeyboardInterrupt:
+        summary.update(status='interrupted',reason='Stopped by user; validated results retained.');return summary
+    except BaseException:
+        summary.update(status='error',reason='Validation or processing stopped; inspect local files.');raise
+    finally:
+        # A provider error may occur after some batches were committed in this call.
+        try:summary['discovery']=p.progress(job)
+        except (ValueError,KeyError,OSError):pass
+        summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=12);ap.add_argument('--job-requests',type=int,default=100);ap.add_argument('--max-seconds',type=int,default=540);ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    try:
+        if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600):raise ValueError('Invalid budget')
+        bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
+        if a.name and not re.fullmatch('[A-Za-z0-9_-]{1,40}',a.name):raise ValueError('Invalid job suffix')
+        root=(a.jobs/(vid+('-'+a.name if a.name else ''))).resolve()
+        with locked(root):
+            emit('Job: '+str(root));job=prepare_source(root,vid,bundle);emit(json.dumps(p.progress(job),indent=2))
+            if a.prepare_only:return 0
+            budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file)
+            if not budget.remaining and not budget.recoverable:raise Pause('Job request cap reached or pause requested; no sign-in.')
+            emit(f'At most {budget.remaining} cloud attempts this run. Actual plan usage varies. No paid API fallback. Keep extra credit use disabled in ChatGPT Settings > Usage.\nOnly analyze authorized media; text and still frames will be sent to OpenAI.')
+            if input('Use your ChatGPT plan? Type YES: ')!='YES':return 0
+            with cloud_session(saved=a.saved_account) as session:
+                model=model_for(session,a.model);emit('Selected model: '+model)
+                result=run(root,vid,budget,session,model,max_seconds=a.max_seconds,bundle=bundle,local=a.local.resolve() if a.local else None)
+                if a.saved_account and result['status']=='cloud_stopped':
+                    account_store.Store(p.STATE_DIR).failed(session,cloud.CloudError(result.get('reason','')))
+            emit('Local review: '+str(root/'Review.html'))
+            return 0 if result['status'] in ('previews_ready','previews_ready_with_deferred_leads','no_media_candidates') else 2
+    except (ValueError,OSError,KeyError,Pause,cloud.CloudError,zipfile.BadZipFile) as exc:
+        emit('Stopped: '+(str(exc) if isinstance(exc,(Pause,cloud.CloudError)) else type(exc).__name__+'; check job files.'));return 2
+if __name__=='__main__':raise SystemExit(main())

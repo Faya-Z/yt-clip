@@ -1,0 +1,386 @@
+"""StreamCut V6.4: loopback-only browser UI over the existing job runner.
+The browser never receives OAuth tokens. No network-facing server or paid fallback.
+"""
+from __future__ import annotations
+import argparse, collections, contextlib, hashlib, hmac, json, os, re, secrets, socket, subprocess, sys, tempfile, threading, time, webbrowser, zipfile
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+import job_runner as runner
+import account_store
+import storage_v65 as storage
+import importlib.util
+from Collector_V4.framing_v65 import validate_overlay
+from Collector_V4 import subtitles_v66 as subtitles
+
+ROOT=Path(__file__).resolve().parent
+JOB_ID=re.compile(r'[A-Za-z0-9_-]{11}(?:-[A-Za-z0-9_-]{1,40})?\Z')
+PAGE=re.compile(r'page_[0-9]{3,4}\Z')
+CLIP=re.compile(r'c[0-9]{3,6}\.mp4\Z')
+EXPORT_VARIANT=storage.VARIANT
+DIGEST=re.compile(r'[a-f0-9]{64}\Z')
+MAX_UPLOAD=128*1024**2
+MAX_JSON=16*1024
+COMPLETE={'previews_ready','previews_ready_with_deferred_leads','no_media_candidates'}
+
+class UserError(ValueError):pass
+
+def small_json(path,default=None):
+    try:
+        if not path.is_file() or path.stat().st_size>2*1024**2:return default
+        return json.loads(path.read_text('utf-8-sig'))
+    except (OSError,ValueError):return default
+
+def open_browser(url):
+    if os.name=='nt':
+        for base in (os.environ.get('LOCALAPPDATA'),os.environ.get('PROGRAMFILES'),os.environ.get('PROGRAMFILES(X86)')):
+            if base:
+                exe=Path(base)/'BraveSoftware/Brave-Browser/Application/brave.exe'
+                if exe.is_file():
+                    try:subprocess.Popen([str(exe),url]);return
+                    except OSError:pass
+    webbrowser.open(url)
+
+class Controller:
+    def __init__(self,root=ROOT,account=None):
+        self.root=Path(root).resolve();self.jobs=self.root/'Jobs';self.imports=self.root/'Web_Imports'
+        self.lock=threading.RLock();self.run=None;self.lines=collections.deque(maxlen=300);self.serial=0;self.worker=None;self.upload_lock=threading.Lock();self.shutdown=None
+        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice=""
+    def account_status(self):
+        with self.lock:
+            status=self.account.status()
+            if self.auth_action:status.update(status=self.auth_action,detail={'connecting':'Complete sign-in in your browser.','checking':'Verifying saved ChatGPT login…','disconnecting':'Removing saved login…'}[self.auth_action])
+            elif self.auth_notice:
+                status['detail']=self.auth_notice
+                if status['status']=='connected':status['status']='unverified'
+            return status
+    def account_action(self,action):
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']):raise UserError('Wait for the current account operation or job to finish.')
+            if not self.account.supported:raise UserError('Saved account connection requires Windows.')
+            status=self.account_status()
+            if action=='check' and not status['saved']:raise UserError('Connect ChatGPT first.')
+            if action=='connect' and status['status']=='connected':raise UserError('ChatGPT is already connected.')
+            if action=='connect' and status['saved'] and status['status']=='unverified':raise UserError('Check the existing connection or disconnect first.')
+            self.auth_action={'connect':'connecting','check':'checking','disconnect':'disconnecting'}[action];self.auth_notice=''
+            def work():
+                notice=''
+                try:
+                    with runner.locked(self.account.root):
+                        if action=='disconnect':
+                            revoked=self.account.disconnect();notice='Disconnected. Remote revocation '+('confirmed.' if revoked else 'not confirmed; manage connections in ChatGPT settings.')
+                        elif action=='connect':self.account.connect()
+                        else:self.account.check()
+                except Exception as exc:
+                    notice='Account operation did not complete. '+('Another StreamCut session is using this account.' if isinstance(exc,runner.Pause) else 'Check the connection or reconnect.')
+                finally:
+                    with self.lock:self.auth_action=None;self.auth_notice=notice
+            self.auth_thread=threading.Thread(target=work,name='streamcut-account',daemon=False);self.auth_thread.start()
+            return self.account_status()
+    def auto_check(self,initial=False):
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']):return
+            state=self.account_status()
+            if state['saved'] and (initial or (state['status']=='connected' and time.time()-state['checked']>=account_store.CHECK_INTERVAL)):
+                try:self.account_action('check')
+                except UserError:pass
+    def path(self,jid):
+        if not isinstance(jid,str) or not JOB_ID.fullmatch(jid):raise UserError('Invalid job ID.')
+        p=(self.jobs/jid).resolve()
+        if p.parent!=self.jobs.resolve():raise UserError('Invalid job path.')
+        return p
+    def resolve_source(self,source):
+        if not isinstance(source,str) or not source.strip() or len(source)>2048:raise UserError('Enter a YouTube URL or choose a replay ZIP.')
+        source=source.strip().strip('"')
+        if source.startswith('upload:'):
+            digest=source[7:]
+            if not DIGEST.fullmatch(digest):raise UserError('Invalid imported replay.')
+            p=self.imports/(digest+'.zip')
+            if not p.is_file():raise UserError('Imported ZIP no longer exists.')
+            return str(p),runner.archive_info(p)['video_id']
+        if source.lower().endswith('.zip'):
+            p=Path(source).expanduser()
+            if not p.is_absolute() or not p.is_file():raise UserError('Paste a valid absolute ZIP path or use Import ZIP.')
+            return str(p.resolve()),runner.archive_info(p)['video_id']
+        vid=runner.yt.video_id(source);return runner.yt.watch(vid),vid
+    def log(self,line):
+        # Logs are rendered as text. Do not include OAuth URLs or signed media URLs.
+        line=re.sub(r'https?://[^\s\"\'<>]+',lambda m: m[0] if m[0].startswith('https://chatgpt.com/settings/') else '[URL omitted]',str(line))
+        with self.lock:
+            self.serial+=1;self.lines.append({'id':self.serial,'text':line[:2000]})
+    def start(self,data):
+        if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
+        requests,total,seconds=(data.get(k) for k in ('requests','total','seconds'))
+        if not all((runner.valid_int(requests,1,100),runner.valid_int(total,1,500),runner.valid_int(seconds,60,3600))):raise UserError('Check request and footage limits.')
+        model=data.get('model','')
+        if not isinstance(model,str) or len(model)>120 or not re.fullmatch(r'[A-Za-z0-9_.:-]*',model):raise UserError('Invalid model override.')
+        with self.lock:
+            if self.run and self.run['running']:raise UserError('Another job is already running.')
+            jid=data.get('job_id')
+            if jid:
+                dest=self.path(jid)
+                if not dest.is_dir():raise UserError('Saved job not found.')
+                vid=jid[:11];source=runner.yt.watch(vid)
+            else:
+                source,vid=self.resolve_source(data.get('source'));jid=vid;dest=self.path(jid)
+            settings=small_json(dest/'settings.json',{}) or {}
+            status=small_json(dest/'status.json',{}) or {}
+            if status.get('status') in COMPLETE:raise UserError('This job already has completed results. Open its review instead.')
+            if settings:
+                if settings.get('max_seconds')!=seconds:raise UserError('Resume using the saved footage limit.')
+                if settings.get('local_sha256') is not None:raise UserError('This earlier local-recording job must be resumed with the original CLI.')
+                if model and model!=settings.get('model'):raise UserError('Resume using the saved model.')
+                model=settings.get('model') or model
+            if self.auth_action or self.account_status()['status']!='connected':raise UserError('Connect ChatGPT in the account panel before starting analysis.')
+            temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
+            args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
+            if model:args+=['--model',model]
+            if jid!=vid:args+=['--name',jid[12:]]
+            self.lines.clear();self.run=dict(job_id=jid,running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=requests,total=total,seconds=seconds,model=model)
+            self.pause_path=pause;self.log('Starting job · using saved ChatGPT account.\n')
+            self.worker=threading.Thread(target=self._execute,args=(args,temp),name='streamcut-job',daemon=False);self.worker.start()
+            return dict(self.run)
+    def start_export(self,jid,data):
+        if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm permission to retrieve this selected HD section.')
+        page,clip,res,mode,x,y,cap=(data.get(k) for k in ('page','clip','resolution','mode','x','y','max_mib'))
+        if not isinstance(page,str) or not PAGE.fullmatch(page) or not isinstance(clip,str) or not CLIP.fullmatch(clip+'.mp4') or type(res) is not int or res not in (720,1080) or mode not in ('fit','crop','original','track') or not all((runner.valid_int(x,0,100),runner.valid_int(y,0,100),runner.valid_int(cap,32,256))):raise UserError('Invalid export settings.')
+        text=validate_overlay(data.get('text',''),data.get('placement','top'),data.get('font_size',65))
+        track,offset,subsize=subtitles.options(data.get('subtitles','off'),data.get('subtitle_offset',0),data.get('subtitle_size',54))
+        if track!='off' and text and data.get('placement','top')=='bottom':raise UserError('Choose top or middle title placement with subtitles.')
+        if mode=='track' and importlib.util.find_spec('cv2') is None:raise UserError('Enable subject tracking using Enable_Subject_Tracking.bat, then restart StreamCut.')
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']):raise UserError('Wait for the current account operation or job to finish.')
+            d=self.saved(jid);job=self.path(jid)
+            if d['settings'].get('local_sha256') is not None:raise UserError('Local-recording jobs require the original HD source; no automatic remote substitution.')
+            matches=[c for c in d['clips'] if c['page']==page and c['file']==clip+'.mp4']
+            if len(matches)!=1:raise UserError('Clip not listed in saved previews.')
+            tr0,tr1=data.get('trim_start'),data.get('trim_end')
+            if tr0 is not None or tr1 is not None:
+                if type(tr0) is not int or type(tr1) is not int or not 0<=tr0<tr1<=round((matches[0]['end']-matches[0]['start'])*1000) or tr1-tr0<1000:raise UserError('Trim must be at least one second, within the preview.')
+            manifest=job/page/'previews/manifest.json'
+            if not manifest.resolve().is_relative_to(job):raise UserError('Invalid manifest path.')
+            if track!='off':subtitles.load(manifest,clip,track,offset)
+            temp=tempfile.TemporaryDirectory(prefix='streamcut-export-');self.pause_path=Path(temp.name)/'pause'
+            args=[sys.executable,'-u',str(self.root/'Collector_V4/production.py'),'--manifest',str(manifest),'--clip',clip,'--resolution',str(res),'--mode',mode,'--x',str(x),'--y',str(y),'--max-mib',str(cap)]
+            if text:args+=['--text='+text,'--placement',data.get('placement','top'),'--font-size',str(data.get('font_size',65))]
+            if track!='off':args+=['--subtitles',track,'--subtitle-offset',str(offset),'--subtitle-size',str(subsize)]
+            if tr0 is not None:args+=['--trim-start',str(tr0),'--trim-end',str(tr1)]
+            self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='')
+            self.log('Starting HD export · no cloud AI requests.\n');self.worker=threading.Thread(target=self._execute,args=(args,temp),name='streamcut-export',daemon=False);self.worker.start();return dict(self.run)
+    def exports(self,job,page,filename):
+        out=[];root=job/page/'production'/filename[:-4]
+        for p in sorted(root.glob('*/*/export.json')):
+            res,variant=p.parent.parent.name,p.parent.name
+            if res not in ('720','1080') or not EXPORT_VARIANT.fullmatch(variant) or not p.resolve().is_relative_to(job):continue
+            data=small_json(p,{}) or {};file=p.parent/'video.mp4';ident=data.get('identity',{})
+            if data.get('variant')!=variant or ident.get('clip_id')!=filename[:-4] or ident.get('video_id')!=job.name[:11] or ident.get('resolution')!=int(res) or not file.resolve().is_relative_to(job) or not file.is_file() or data.get('bytes')!=file.stat().st_size:continue
+            out.append(dict(resolution=int(res),variant=variant,media=data.get('media',{}),tracking=data.get('tracking'),overlay=data.get('overlay'),subtitles=data.get('subtitles'),trim_ms=data.get('trim_ms'),url=f'/export/{job.name}/{page}/{filename[:-4]}/{res}/{variant}/video.mp4'))
+        return out
+    def _execute(self,args,temp):
+        code=-1;proc=None
+        try:
+            proc=subprocess.Popen(args,cwd=self.root,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',env=dict(os.environ,PYTHONUTF8='1',PYTHONUNBUFFERED='1'),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            try:proc.stdin.write('YES\n');proc.stdin.close()
+            except (BrokenPipeError,OSError):pass
+            with proc.stdout:
+                for line in proc.stdout:self.log(line)
+            code=proc.wait()
+        except Exception as exc:
+            self.log('Launcher stopped: '+type(exc).__name__+'\n')
+            if proc is not None:
+                self.pause_path.touch();code=proc.wait()
+        finally:
+            with self.lock:
+                self.run.update(running=False,exit_code=code,ended=int(time.time()));self.log('Run ended. Saved progress is retained.\n');temp.cleanup()
+    def pause(self):
+        with self.lock:
+            if not self.run or not self.run['running']:raise UserError('No active job.')
+            if self.run.get('kind')=='export':raise UserError('An individual export must finish its current bounded operation.')
+            self.pause_path.touch();self.run['pause_requested']=True
+            return dict(self.run)
+    def close(self):
+        # A closed browser tab does not stop the backend. On server exit, request a safe pause.
+        with self.lock:
+            if self.run and self.run['running']:self.pause_path.touch()
+            worker=self.worker
+        if worker and worker.is_alive():worker.join()
+        if self.auth_thread and self.auth_thread.is_alive():self.auth_thread.join()
+    def saved(self,jid,*,details=True):
+        p=self.path(jid)
+        if not p.is_dir():raise UserError('Saved job not found.')
+        summary=small_json(p/'status.json',{}) or {};settings=small_json(p/'settings.json',{}) or {}
+        index=small_json(p/'discovery/review/queue_index.json',[]) or []
+        # These counts describe saved files, not validated new model decisions; final status is from runner.
+        responses=sum(1 for f in (p/'discovery/responses').glob('*.json') if f.is_file())
+        attempts=sum(1 for f in (p/'requests').glob('*.json') if f.is_file())
+        manifests=[]
+        for mf in sorted(p.glob('page_*/previews/manifest.json')):
+            pg=mf.parent.parent.name
+            if not PAGE.fullmatch(pg) or not mf.resolve().is_relative_to(p):continue
+            m=small_json(mf,{}) or {}
+            if m.get('video_id')!=jid[:11]:continue
+            for c in m.get('clips',[]):
+                filename=c.get('file','')
+                if not isinstance(filename,str) or not CLIP.fullmatch(filename):continue
+                file=(mf.parent/filename).resolve()
+                if not file.is_relative_to(p) or not file.is_file():continue
+                manifests.append(dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else []))
+        return dict(id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+    def storage_status(self):
+        return storage.inventory(self.jobs,self.imports,self.root)
+    def evict_cache(self,jid,data):
+        if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm that you want to clear finished HD source caches.')
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():raise UserError('Wait until the app is idle.')
+            job=self.path(jid)
+            if not job.is_dir():raise UserError('Saved job not found.')
+            try:
+                with runner.locked(job):return storage.evict(job)
+            except runner.Pause:raise UserError('Job is already running.') from None
+    def snapshot(self,after=0):
+        self.auto_check()
+        with self.lock:
+            active=dict(self.run) if self.run else None;logs=[x for x in self.lines if x['id']>after];cursor=self.serial
+        jobs=[]
+        for p in self.jobs.glob('*'):
+            if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
+            try:
+                d=self.saved(p.name,details=False)
+                jobs.append({k:d[k] for k in ('id','status','saved_batches','total_batches','attempts','settings')}|{'usage':d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime)})
+            except (OSError,ValueError,KeyError,TypeError):continue
+        jobs.sort(key=lambda x:x['updated'],reverse=True)
+        return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None)
+
+
+def create_app(controller,host,token):
+    app=FastAPI(title='StreamCut local',docs_url=None,redoc_url=None,openapi_url=None)
+    origin='http://'+host
+    @app.middleware('http')
+    async def local_only(req:Request,call_next):
+        if req.headers.get('host')!=host or req.headers.get('sec-fetch-site')=='cross-site':return JSONResponse({'detail':'Local access only.'},403)
+        if req.method not in ('GET','HEAD') and (req.headers.get('origin')!=origin or not hmac.compare_digest(req.headers.get('x-streamcut-token',''),token)):
+            return JSONResponse({'detail':'Invalid local session.'},403)
+        if req.url.path.startswith('/api/') and not hmac.compare_digest(req.headers.get('x-streamcut-token',''),token):return JSONResponse({'detail':'Invalid local session.'},403)
+        if req.method=='POST' and req.url.path!='/api/import':
+            length=req.headers.get('content-length','')
+            if not length.isdigit() or int(length)>MAX_JSON:return JSONResponse({'detail':'Request too large.'},413)
+        response=await call_next(req)
+        response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
+        return response
+    @app.exception_handler(UserError)
+    async def user_error(req,exc):return JSONResponse({'detail':str(exc)},400)
+    @app.get('/')
+    def index():return HTMLResponse((ROOT/'web/index.html').read_text('utf-8').replace('__TOKEN__',token))
+    @app.get('/assets/{name}')
+    def asset(name:str):
+        if name not in ('app.js','style.css'):raise HTTPException(404)
+        return FileResponse(ROOT/'web'/name,media_type='application/javascript' if name.endswith('.js') else 'text/css')
+    @app.get('/api/state')
+    def state(after:int=0):return controller.snapshot(max(0,after))
+    @app.get('/api/storage')
+    def storage_status():return controller.storage_status()
+    @app.post('/api/jobs/{jid}/evict-hd')
+    async def evict_hd(jid:str,req:Request):
+        try:return controller.evict_cache(jid,await req.json())
+        except UserError:raise
+        except (ValueError,OSError,TypeError):raise UserError('Cache cleanup stopped. Check local files.') from None
+    @app.post('/api/account/{action}')
+    def account(action:str):
+        if action not in ('connect','check','disconnect'):raise HTTPException(404)
+        return controller.account_action(action)
+    @app.get('/api/jobs/{jid}')
+    def job(jid:str):return controller.saved(jid)
+    @app.post('/api/start')
+    async def start(req:Request):
+        try:data=await req.json();return controller.start(data)
+        except UserError:raise
+        except (ValueError,KeyError,OSError,zipfile.BadZipFile,TypeError):raise UserError('Invalid source or job settings. Check the replay ZIP or URL.') from None
+    @app.post('/api/jobs/{jid}/export')
+    async def start_export(jid:str,req:Request):
+        try:return controller.start_export(jid,await req.json())
+        except UserError:raise
+        except (ValueError,KeyError,OSError,TypeError):raise UserError('Invalid export request.') from None
+    @app.get('/export/{jid}/{page}/{clip}/{res}/{variant}/video.mp4')
+    @app.head('/export/{jid}/{page}/{clip}/{res}/{variant}/video.mp4')
+    def export_media(jid:str,page:str,clip:str,res:str,variant:str):
+        if not PAGE.fullmatch(page) or not CLIP.fullmatch(clip+'.mp4') or res not in ('720','1080') or not EXPORT_VARIANT.fullmatch(variant):raise HTTPException(404)
+        d=controller.saved(jid)
+        if not any(c['page']==page and c['file']==clip+'.mp4' and any(e['resolution']==int(res) and e['variant']==variant for e in c['exports']) for c in d['clips']):raise HTTPException(404)
+        job=controller.path(jid);file=(job/page/'production'/clip/res/variant/'video.mp4').resolve()
+        if not file.is_relative_to(job) or not file.is_file():raise HTTPException(404)
+        return FileResponse(file,media_type='video/mp4')
+    @app.post('/api/pause')
+    def pause():return controller.pause()
+    @app.post('/api/shutdown')
+    def shutdown():
+        with controller.lock:
+            if controller.run and controller.run['running']:raise UserError('Pause and wait for the current step before stopping StreamCut.')
+            if controller.auth_action:raise UserError('Wait for the account operation to finish.')
+            if controller.upload_lock.locked():raise UserError('Wait for the replay ZIP import to finish.')
+            if controller.shutdown:controller.shutdown()
+        return {'stopping':True}
+    @app.post('/api/import')
+    async def import_zip(req:Request):
+        if req.headers.get('content-type')!='application/zip':raise UserError('Choose a replay ZIP.')
+        length=req.headers.get('content-length','')
+        if not length.isdigit() or not 0<int(length)<=MAX_UPLOAD:raise HTTPException(413,'ZIP exceeds 128 MiB; paste its absolute path instead.')
+        if not controller.upload_lock.acquire(blocking=False):raise UserError('An import is already in progress.')
+        temp=None
+        try:
+            controller.imports.mkdir(parents=True,exist_ok=True);fd,name=tempfile.mkstemp(dir=controller.imports,suffix='.part');temp=Path(name);size=0;h=hashlib.sha256()
+            with os.fdopen(fd,'wb') as f:
+                async for chunk in req.stream():
+                    size+=len(chunk)
+                    if size>MAX_UPLOAD or size>int(length):raise HTTPException(413,'ZIP too large.')
+                    h.update(chunk);f.write(chunk)
+            if size!=int(length):raise UserError('Incomplete ZIP import.')
+            try:info=runner.archive_info(temp)
+            except (ValueError,KeyError,OSError,zipfile.BadZipFile,TypeError):raise UserError('Not a combined StreamCut replay ZIP.') from None
+            digest=h.hexdigest();dest=controller.imports/(digest+'.zip')
+            if not dest.exists():os.replace(temp,dest)
+            return {'source':'upload:'+digest,'video_id':info['video_id'],'size':size}
+        finally:
+            if temp:temp.unlink(missing_ok=True)
+            controller.upload_lock.release()
+    @app.get('/subtitles/{jid}/{page}/{clip}/{kind}')
+    def subtitle_media(jid:str,page:str,clip:str,kind:str,track:str='primary',offset_ms:int=0):
+        if not PAGE.fullmatch(page) or not CLIP.fullmatch(clip+'.mp4') or kind not in ('vtt','srt') or track not in subtitles.TRACKS:raise HTTPException(404)
+        d=controller.saved(jid)
+        if not any(c['page']==page and c['file']==clip+'.mp4' for c in d['clips']):raise HTTPException(404)
+        try:
+            manifest=controller.path(jid)/page/'previews/manifest.json'
+            if not manifest.resolve().is_relative_to(controller.path(jid)):raise ValueError('Invalid path')
+            data=subtitles.load(manifest,clip,track,offset_ms)
+            return Response(subtitles.sidecar(data,kind),media_type='text/vtt' if kind=='vtt' else 'text/plain',headers={'Content-Disposition':f'attachment; filename="{clip}.srt"'} if kind=='srt' else None)
+        except (ValueError,KeyError,OSError,TypeError):raise HTTPException(404,'Timed subtitles unavailable') from None
+    @app.get('/media/{jid}/{page}/{filename}')
+    @app.head('/media/{jid}/{page}/{filename}')
+    def media(jid:str,page:str,filename:str):
+        if not PAGE.fullmatch(page) or not CLIP.fullmatch(filename):raise HTTPException(404)
+        d=controller.saved(jid)
+        if not any(c['page']==page and c['file']==filename for c in d['clips']):raise HTTPException(404)
+        path=(controller.path(jid)/page/'previews'/filename).resolve()
+        if not path.is_relative_to(controller.path(jid)) or not path.is_file():raise HTTPException(404)
+        return FileResponse(path,media_type='video/mp4')
+    return app
+
+
+def main():
+    import uvicorn
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--no-browser',action='store_true');parser.add_argument('--port',type=int,default=0);a=parser.parse_args()
+    controller=Controller()
+    with runner.locked(ROOT/'Web_Runtime'):
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1',a.port));sock.listen(128);host=f'127.0.0.1:{sock.getsockname()[1]}'
+            controller.auto_check(initial=True)
+            app=create_app(controller,host,secrets.token_urlsafe(32));config=uvicorn.Config(app,host='127.0.0.1',port=sock.getsockname()[1],access_log=False,log_level='warning',proxy_headers=False,workers=1);server=uvicorn.Server(config);controller.shutdown=lambda:setattr(server,'should_exit',True)
+            print('StreamCut local web app: http://'+host,flush=True);print('Keep this window open. Browser tabs can be closed; stop from the dashboard when idle.',flush=True)
+            def launch():
+                for _ in range(100):
+                    if server.started:open_browser('http://'+host);return
+                    time.sleep(.1)
+            if not a.no_browser:threading.Thread(target=launch,daemon=True).start()
+            try:server.run(sockets=[sock])
+            finally:controller.close()
+
+if __name__=='__main__':main()

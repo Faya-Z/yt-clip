@@ -1,0 +1,111 @@
+"""Fast-forward only updater for the dedicated StreamCut source checkout."""
+from __future__ import annotations
+import contextlib, os, subprocess, sys
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parent
+REMOTE = 'https://github.com/Faya-Z/yt-clip.git'
+BRANCH = 'streamcut-web'
+REF = 'refs/heads/' + BRANCH
+TRACK = 'refs/remotes/origin/' + BRANCH
+
+class UpdateError(Exception): pass
+class Busy(UpdateError): pass
+
+def git(root, *args, timeout=45, check=True):
+    # Never inherit a caller's alternate repository/index/worktree.
+    env = os.environ.copy()
+    for k in ('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES'):
+        env.pop(k, None)
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    try:
+        p = subprocess.run(['git','-C',str(root),*args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError('Git unavailable or operation timed out.') from exc
+    if check and p.returncode:
+        raise UpdateError('Git command failed: ' + args[0])
+    return p
+
+def out(root,*args): return git(root,*args).stdout.strip()
+
+@contextlib.contextmanager
+def idle(root):
+    # Same lock file/protocol as the web server. Never update a running server.
+    runtime=root/'Web_Runtime';runtime.mkdir(exist_ok=True)
+    with (runtime/'.job.lock').open('a+b') as f:
+        f.seek(0,2)
+        if f.tell()==0: f.write(b'0');f.flush()
+        f.seek(0)
+        try:
+            if os.name=='nt':
+                import msvcrt;msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl;fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc: raise Busy('StreamCut is already running. Stop it from the dashboard before updating.') from exc
+        try: yield
+        finally:
+            f.seek(0)
+            if os.name=='nt': msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else: fcntl.flock(f,fcntl.LOCK_UN)
+
+def source_path(s):
+    p=PurePosixPath(s)
+    if p.is_absolute() or '\\' in s or any(x in ('.','..') or ':' in x for x in p.parts):return False
+    if len(p.parts)==1:
+        return s in ('.gitignore','.gitattributes','README.md','requirements-web.txt') or p.suffix in ('.py','.bat')
+    return len(p.parts)==2 and p.parts[0] in ('Collector_V4','StreamCut','web') and p.suffix in ('.py','.in','.html','.js','.css')
+
+def validate_tree(root,ref):
+    raw=git(root,'ls-tree','-rz','--full-tree',ref).stdout
+    seen=set()
+    for entry in raw.split('\0'):
+        if not entry:continue
+        meta,path=entry.split('\t',1)
+        if meta.split()[0] not in ('100644','100755') or not source_path(path) or path.casefold() in seen:
+            raise UpdateError('Remote contains an unexpected or unsafe source path. Update refused.')
+        seen.add(path.casefold())
+    for required in ('web_app.py','launch_streamcut_local.bat','start_streamcut.bat','update_streamcut.py'):
+        if required not in seen:raise UpdateError('Remote missing required application source.')
+
+def update(root=ROOT, remote=REMOTE):
+    root=Path(root).resolve()
+    if not (root/'.git').is_dir():
+        print('Git updates not set up; starting installed version. Run Setup_Git_Updates.bat once.')
+        return 0
+    with idle(root):
+        if Path(out(root,'rev-parse','--show-toplevel')).resolve()!=root or out(root,'branch','--show-current')!=BRANCH or out(root,'remote','get-url','origin')!=remote:
+            print('Update skipped: unexpected repository, branch or remote. Starting installed version.')
+            return 0
+        if out(root,'status','--porcelain','--untracked-files=no'):
+            print('Update skipped: local source changes detected. No files overwritten.')
+            return 0
+        old=out(root,'rev-parse','HEAD')
+        try: git(root,'fetch','--no-tags','origin',REF+':'+TRACK)
+        except UpdateError:
+            print('Update check unavailable (offline, GitHub unavailable, or branch not published). Starting installed version.')
+            return 0
+        target=out(root,'rev-parse',TRACK)
+        if old==target:
+            print('StreamCut is up to date ('+old[:10]+').');return 0
+        if git(root,'merge-base','--is-ancestor',old,target,check=False).returncode:
+            print('Update skipped: non-fast-forward history. No reset or forced update.');return 0
+        try:
+            validate_tree(root,target)
+            changes=git(root,'diff','--name-only','-z','--no-renames',old,target).stdout.split('\0')
+            if 'Start_StreamCut.bat' in changes:
+                raise UpdateError('Launcher changes require a manual update; existing launcher is running.')
+            if any(not source_path(p) for p in changes if p):raise UpdateError('Unexpected changed path. Update refused.')
+        except UpdateError as exc:
+            print(str(exc));return 0
+        try:git(root,'merge','--ff-only','--no-edit',TRACK)
+        except UpdateError:
+            if out(root,'rev-parse','HEAD')==old and not out(root,'status','--porcelain','--untracked-files=no'):
+                print('Update could not be applied. Starting unchanged version.');return 0
+            raise UpdateError('Update interrupted; source state needs inspection. Not launching.')
+        if out(root,'rev-parse','HEAD')!=target:raise UpdateError('Update verification failed. Not launching.')
+        print('StreamCut updated: '+old[:10]+' -> '+target[:10]);return 0
+
+if __name__=='__main__':
+    try:sys.exit(update())
+    except (UpdateError,OSError,ValueError) as exc:
+        print('Update stopped: '+str(exc));sys.exit(1)

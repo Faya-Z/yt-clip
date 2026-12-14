@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>StreamCut · Clip review</title>
+<style>
+*{box-sizing:border-box} :root{--ink:#151917;--muted:#59645f;--line:#d9dfdb;--lime:#c1fa7e;--green:#196343;--paper:#f3f5f0;--mono:ui-monospace,Consolas,monospace}body{margin:0;background:var(--paper);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink)}main,header>div{max-width:1136px;margin:auto;padding:0 28px}header{background:var(--ink);color:white}header>div,.row,.actions,.foot{display:flex;align-items:center;gap:10px}header>div{min-height:68px;justify-content:space-between;flex-wrap:wrap}.brand{font-weight:800;letter-spacing:-1px;font-size:23px;display:flex;align-items:center;gap:10px}.logo{display:inline-flex;gap:4px;transform:skew(-19deg)}.logo i{display:block;height:22px;width:8px;background:var(--lime)}.brand small{font:600 11px var(--mono);margin-left:6px;color:#adbaaf;letter-spacing:1.1px}.actions{flex-wrap:wrap}button,input,select,textarea{font:inherit;color:inherit}button,.btn,select{font-size:13px;font-weight:650;background:white;border:1px solid #cfd7d1;border-radius:8px;cursor:pointer;padding:9px 13px;text-decoration:none;white-space:nowrap}button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}button:hover,.btn:hover,select:hover{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}.primary{background:var(--lime);color:var(--ink);border-color:transparent}.dark{background:var(--ink);color:white;border-color:#4c554f}header button:hover{border-color:var(--lime)}.flag,.tiny{font:600 11px/1.45 var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:var(--green)}h1{font-size:clamp(34px,4.5vw,55px);line-height:1.08;letter-spacing:-.048em;margin:10px 0 12px}h2{font-size:26px;letter-spacing:-.03em;line-height:1.15;margin:6px 0 13px}p{margin:0 0 12px}.hero{padding:32px 0 18px;display:flex;justify-content:space-between;align-items:end;gap:20px}.hero p{color:var(--muted);margin-bottom:0;max-width:670px}.progress{min-width:158px;text-align:right;align-self:center}.progress strong{font:600 23px var(--mono);display:block}.bar{width:100%;height:5px;margin-top:8px;border-radius:4px;background:#dbe2d9;overflow:hidden}.bar i{display:block;height:100%;background:var(--green)}.hint{display:flex;gap:9px;align-items:center;font-size:13px;padding:12px 0 20px;color:var(--muted)}.hint:before{content:"";background:#cd8b2d;border-radius:50%;flex:0 0 8px;height:8px}.hint.ok:before{background:#30925c}.hint.error{color:#a32b20}article{border:1px solid var(--line);box-shadow:0 3px 7px #101f1810;border-radius:18px;background:white;padding:24px;display:grid;grid-template-columns:1.12fr 1fr;gap:26px;margin-bottom:20px}article>*{min-width:0}.media{background:var(--ink);position:relative;overflow:hidden;border-radius:11px;aspect-ratio:16/9}.media>img,video{width:100%;height:100%;display:block;object-fit:cover}video{object-fit:contain;background:black}.overlay{position:absolute;bottom:0;left:0;width:100%;display:flex;justify-content:space-between;align-items:end;padding:38px 13px 13px;background:linear-gradient(transparent,#09140edf);color:white;font:11px var(--mono)}.overlay .btn{font-family:Arial,sans-serif;font-weight:700;background:var(--lime);color:var(--ink);border:0}.time{display:flex;justify-content:space-between;align-items:center;margin:13px 0;font:600 14px var(--mono)}.time small{font:12px var(--mono);color:var(--muted)}.check{margin:12px 0 0;padding:12px 14px 12px;border-left:3px solid #a9d88b;background:#f4f8f0;font-size:14px;line-height:1.4}.check b{display:block;margin-bottom:3px}.tag{font:600 11px var(--mono);letter-spacing:.7px;color:#7a5720;background:#fff5e2;border-radius:5px;padding:5px 8px}.head{justify-content:space-between}.caption{background:#f1f7ed;border-radius:9px;padding:14px 16px;margin:12px 0 8px}.caption .row{justify-content:space-between}.caption p{font-size:19px;line-height:1.32;font-weight:700;letter-spacing:-.02em;margin:6px 0}.plain{border:0;background:none;font-weight:650;color:var(--green);padding:4px 6px}summary{cursor:pointer;font-size:14px;font-weight:600;padding:6px 0;color:#35483c}details{margin-top:4px}details[open] summary{margin-bottom:6px}.choice{display:flex;align-items:baseline;gap:9px;font-size:14px;padding:8px 5px;cursor:pointer;border-top:1px solid #edf1ed}.choice:hover{background:var(--paper)}input[type=radio]{margin:0;accent-color:var(--green)}textarea{width:100%;font-size:14px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:8px}select{color:var(--ink);min-width:0}label.row{display:flex;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;border-top:1px solid var(--line);margin-top:10px;padding-top:13px}.reviewfields .row{margin:8px 0;flex-wrap:wrap}.reviewfields select{font-weight:500}.foot{justify-content:space-between;font-size:13px;color:var(--muted);margin:20px 0 40px}.controls{background:#f4f6f2;border-radius:8px;padding:10px}.controls .row{margin:5px 0;justify-content:space-between}.controls button{padding:5px 8px;font:600 13px var(--mono)}.controls b{font:600 12px var(--mono);min-width:48px}.controls input{width:100%;accent-color:var(--green);margin:4px 0}.controls a{font-size:12px;color:var(--green)}.controls p{font-size:12px;color:var(--muted);margin:5px 0}.controls .play{font:600 13px Arial,sans-serif}.subtle{color:var(--muted);font-size:13px}.alt{display:block;color:var(--green);font-weight:500;font-size:12px;line-height:1.4;padding-top:3px}button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #4b8fc4;outline-offset:3px}[hidden]{display:none!important}
+@media(max-width:820px){main,header>div{padding:0 16px}header>div{padding:12px 16px}.hero{align-items:start;flex-direction:column;gap:12px;padding-top:22px}.progress{text-align:left;width:100%;align-self:start}.progress strong{display:inline;font-size:15px;margin-right:5px}article{grid-template-columns:1fr;padding:16px;gap:18px}.foot{flex-wrap:wrap}h2{font-size:24px}.brand small{font-size:10px}.hint{padding-top:0}.controls button{padding:6px}.caption p{font-size:18px}}
+@media(max-width:390px){.time{font-size:12px}.time small{font-size:11px}.brand{font-size:21px}.controls .row{gap:3px}.controls b{min-width:42px}label.row{flex-wrap:wrap}}
+header .actions{gap:8px}.hero{padding-bottom:10px}.hero h1{font-size:clamp(32px,4.4vw,48px)}
+article{gap:30px}.media{border-radius:11px 11px 0 0}.media video{cursor:pointer}
+.tag{color:#48544c;background:#f0f2ef;font-weight:500;letter-spacing:0}
+.strip{background:var(--ink);color:white;display:flex;align-items:center;gap:10px;padding:10px;border-radius:0 0 10px 10px}
+.strip button{border:0;background:none;color:white;padding:4px;font:600 13px var(--mono);white-space:nowrap}
+.strip .play{background:var(--lime);color:var(--ink);padding:7px 11px;min-width:72px;text-align:center}
+.strip button:hover{box-shadow:0 0 0 1px #607266}.strip output{font:12px var(--mono);white-space:nowrap}
+.strip input{accent-color:var(--lime);width:100%;min-width:20px;cursor:pointer}
+.modes{display:flex;background:#eff2ee;border-radius:9px;padding:4px;gap:4px}
+.modes button{width:50%;border:1px solid transparent;background:transparent;font-size:13px;line-height:1.4;padding:7px 5px;color:#4c574f}
+.modes button[aria-pressed=true]{border-color:#d7dfd5;color:var(--ink);box-shadow:0 1px 3px #0001;background:white}
+.modes span{display:block;text-align:center;width:100%;font-size:13px;padding:6px 3px;color:#445d4f}
+.adopt{font-size:13px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:5px;flex-wrap:wrap}
+.time{font-size:13px;margin:12px 0}.time small{font-size:12px}h2{font-size:clamp(23px,2.2vw,28px)}
+.trim{margin:8px auto}.check{font-size:13px;border-left-color:#83bc66}
+.controls{padding:10px 14px}.controls button{min-height:31px}.controls .row{gap:5px}
+.controls b{font-size:12px;min-width:43px}.controls .readout{font:12px var(--mono);white-space:nowrap}
+.controls .row .reset{background:white}.controls .row a{font-size:13px}
+.warning{font-size:13px;color:#805018;background:#fff4db;border-radius:8px;padding:8px 11px;margin-bottom:10px}
+.details{font-size:14px;color:#535d56}.caption p{font-size:20px}.foot button{white-space:nowrap}
+@media(max-width:820px){article{gap:18px}.progress{display:flex;align-items:center;gap:10px;width:100%}.progress strong{font-size:15px;white-space:nowrap}.progress .bar{margin-top:0}.hero{gap:14px}.hint{padding:8px 0 14px}.strip{gap:6px}header .dark{display:none}.strip output{font-size:11px}.caption p{font-size:18px}}
+@media(max-width:470px){header .brand small{display:none}.strip{gap:5px;padding:8px 7px}.strip button{font-size:12px}.strip .play{padding:7px 6px;min-width:57px}.controls{padding:8px}.controls .row button{font-size:12px;padding:5px}.controls .readout{font-size:11px}.controls .row b{min-width:35px;font-size:11px}.controls .row{gap:3px}.time{font-size:12px}.modes button{font-size:12px}.time small{font-size:11px}.controls .row a{font-size:12px}.brand{font-size:20px}.actions button{font-size:13px}.foot{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header><div><div class="brand"><span class="logo"><i></i><i></i></span>StreamCut <small>RESEARCH / 04.1</small></div>
+<div class="actions"><button class="dark restore">Load ratings</button><button class="primary export">Save ratings ↓</button></div></div></header>
+<main>
+<div class="hero"><div><div class="flag">Clip review &nbsp;/&nbsp; 360p previews</div><h1 id="title"></h1><p>Play each cut with sound. Switch to the first cut to compare the timing.</p></div>
+<div class="progress"><strong id="count"></strong><span class="tiny">Rated</span><div class="bar"><i id="progress"></i></div></div></div>
+<div role="status" class="hint" id="message"></div>
+<section id="cards"></section>
+<div class="foot"><span>Save a ratings file to keep your changes or send feedback. Nothing is uploaded.</span><div class="actions"><button class="restore">Load ratings</button><input id="file" type="file" accept=".json" hidden><button class="dark export">Save ratings ↓</button></div></div>
+</main>
+<template id="card">
+<article tabindex="0">
+<div>
+<p class="warning" hidden></p>
+<div class="media"><video playsinline preload="auto" tabindex="0"></video></div>
+<div class="strip"><button class="play">▶ Play</button><button class="again" title="Replay cut" aria-label="Replay cut">↺</button><input aria-label="Seek within cut" type="range" class="seek" min="0" max="10" value="0" step=".01"><output></output><button class="sound">Mute</button><button class="full" aria-label="Enter fullscreen">⛶</button></div>
+<div class="time"><span></span><small></small></div>
+<div class="modes"><button class="revised" aria-pressed="true"></button><button class="original" aria-pressed="false"></button><span hidden>Same timing as the first cut</span></div>
+<div class="adopt" hidden><span>Ratings use the review timing.</span> <button class="use plain">Keep first timing</button></div>
+<details class="trim"><summary>Adjust timing</summary>
+<div class="controls"><div class="bounds"></div>
+<div class="row"><button class="final">Play ending</button><button class="reset">Reset cut</button><a target="_blank" rel="noopener noreferrer">YouTube</a></div>
+<p>Drag the start or end. Use the arrow keys for 0.05s steps. Space plays or pauses. Use [ and ] at the playhead to mark a cut. Each cut must last at least 8 seconds.</p></div>
+</details>
+<details class="edit"><summary>Why this cut</summary><p class="check"></p></details>
+</div>
+<div>
+<div class="row head"><span class="tiny index"></span><span class="tag"></span></div>
+<h2></h2><p class="details"></p>
+<div class="caption"><div class="row"><span class="tiny">TikTok caption</span><button class="plain copy">Copy</button></div><p></p></div>
+<details class="options"><summary>Choose from 5 captions</summary><div></div><label class="subtle">Your edit<textarea rows="2" maxlength="250"></textarea></label></details>
+<label class="row">Worth clipping?<select class="rating"><option value="unreviewed">Unreviewed</option><option value="strong">Strong</option><option value="acceptable">Acceptable</option><option value="caption-dependent">Caption-dependent</option><option value="reject">Reject</option></select></label>
+<details class="reviewfields"><summary>Hook, ending and notes</summary><div class="row">
+<select aria-label="Opening" class="hook"><option value="">Opening</option><option value="y">Hook works</option><option value="n">Weak opening</option></select>
+<select aria-label="Ending" class="payoff"><option value="">Ending</option><option value="y">Good ending</option><option value="n">Needs a trim</option></select></div>
+<textarea rows="2" maxlength="1000" placeholder="What would you change?" aria-label="Notes"></textarea></details>
+</div>
+</article>
+</template>
+<script>
+"use strict";
+const data=/*DATA*/;
+const {sheet,entries}=data,rows=sheet.ratings,$=q=>document.querySelector(q),cards=[],sources=new Map();
+function fmt(t){const n=Math.round(t*100),pad=x=>String(x).padStart(2,'0');return pad(Math.floor(n/6000))+':'+pad(Math.floor(n/100)%60)+'.'+pad(n%100)}
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)), round=x=>Math.round(x*1000)/1000;
+const current=r=>[r.corrected_start??r.start,r.corrected_end??r.end];
+const show=(text,kind='ok')=>{$('#message').className='hint '+kind;$('#message').textContent=text};
+$('#title').textContent=data.stream;
+const warnings=entries.flatMap((c,i)=>c.warning?['Pick '+(i+1)+' contains '+c.warning.toLowerCase()]:[]);
+show(warnings.length?warnings.join('. ')+'.':'Footage included. All clips play offline.',warnings.length?'':'ok');
+function progress(){const n=rows.filter(r=>r.rating!=='unreviewed').length;$('#count').textContent=n+' / '+rows.length;$('#progress').style.width=(n/rows.length*100)+'%'}
+function mediaSrc(key){
+ if(!sources.has(key)){
+  const source=data.media[key],parts=[];
+  for(let i=0;i<source.length;i+=65536){
+   const binary=atob(source.slice(i,i+65536)),buf=new Uint8Array(binary.length);
+   for(let j=0;j<buf.length;j++)buf[j]=binary.charCodeAt(j);
+   parts.push(buf)
+  }
+  sources.set(key,URL.createObjectURL(new Blob(parts,{type:'video/mp4'})));delete data.media[key]
+ }
+ return sources.get(key)
+}
+function mount(r,i){
+ const c=entries[i],el=$('#card').content.firstElementChild.cloneNode(true),find=q=>el.querySelector(q);
+ $('#cards').append(el);
+ const v=find('video'), seek=find('.seek'), [lo,hi]=r.available;
+ const changed=()=>r.corrected_start!==null||r.corrected_end!==null;
+ const first=find('.original'),revised=find('.revised'), play=find('.play');
+ let original=false,done=false,frame=0;
+ const bounds=()=>original?r.original:current(r);
+ const same=()=>current(r).every((x,k)=>x===r.original[k]);
+ const before=()=>bounds()[0]-lo, after=()=>bounds()[1]-lo;
+ const controls=['start','end'];
+ const labels=[['hook','hook_ok'],['payoff','payoff_ok']];
+ const title=find('h2');
+ title.textContent=r.event; v.setAttribute('aria-label',r.event);
+ find('.index').textContent='PICK '+String(i+1).padStart(2,'0')+' / '+String(rows.length).padStart(2,'0');
+ find('.details').textContent=c.why;
+ find('.check').textContent=c.edit;
+ if(c.warning){find('.warning').hidden=false;find('.warning').textContent=c.warning}
+ function position(){
+  const length=after()-before(), pos=done?length:clamp(v.currentTime-before(),0,length);
+  seek.max=round(length);seek.value=pos;
+  find('output').textContent=pos.toFixed(1)+'s'
+ }
+ function pause(){v.pause();cancelAnimationFrame(frame);play.textContent='▶ Play'}
+ function go(t){done=false;v.currentTime=clamp(t,before(),after());position()}
+ function tick(){
+  if(v.paused)return;
+  if(!v.seeking&&v.currentTime>=after()-.007){
+   pause();done=true;v.currentTime=Math.max(before(),after()-1/24);play.textContent='↺ Play';position();return
+  }
+  position();cancelAnimationFrame(frame);frame=requestAnimationFrame(tick)
+ }
+ function start(replay=false){
+  for(const other of cards)if(other.v!==v)other.pause();
+  if(replay||done||v.currentTime<before()-.005||v.currentTime>=after()-.025)go(before());
+  v.play().catch(e=>{if(e.name!=='AbortError')show('Playback failed. Try opening this file in Brave or Chrome.','error')})
+ }
+ function toggle(){if(v.paused)start();else pause()}
+ function draw(){
+  const [a,b]=bounds(),[x,y]=current(r),old=r.original;
+  find('.time span').textContent=fmt(a)+' – '+fmt(b);
+  find('.time small').textContent=(b-a).toFixed(2)+'s · '+(original?'First cut':changed()?'Your cut':'Review cut');
+  const diff=(old[1]-old[0])-(y-x);
+  find('.tag').textContent=Math.abs(diff)<.01?'Timing kept':Math.abs(diff).toFixed(1)+'s '+(diff>0?'shorter':'longer');
+  first.textContent='First cut · '+(old[1]-old[0]).toFixed(1)+'s';
+  revised.textContent=(changed()?'Your cut':'Review cut')+' · '+(y-x).toFixed(1)+'s';
+  revised.setAttribute('aria-pressed',String(!original));first.setAttribute('aria-pressed',String(original));
+  first.hidden=revised.hidden=same();find('.modes span').hidden=!same();
+  find('.adopt').hidden=!original;
+  find('.adopt span').textContent=changed()?'Ratings use your adjusted timing.':'Ratings use the review timing.';
+  find('.controls a').href='https://www.youtube.com/watch?v='+encodeURIComponent(sheet.video_id)+'&t='+Math.floor(a)+'s';
+  for(const [k,edge] of controls.entries()){
+   const input=find('.'+edge),t=k?y:x;
+   input.value=t;input.setAttribute('aria-valuetext',fmt(t));find('.readout.'+edge+'Time').textContent=fmt(t);
+  }
+  position()
+ }
+ function switchMode(toFirst){
+  const playing=!v.paused;
+  pause();original=toFirst&&!same();draw();go(before());
+  if(playing)start()
+ }
+ function invalidateTiming(previous){
+  if(current(r).every((t,k)=>t===previous[k]))return;
+  const had=r.rating!=='unreviewed'||r.hook_ok!==null||r.payoff_ok!==null;
+  r.rating='unreviewed';r.hook_ok=r.payoff_ok=null;
+  find('.rating').value=r.rating;for(const [field,key] of labels)find('.'+field).value='';progress();
+  if(had)show('Timing changed. Please rate the new cut; your notes and caption are kept.');
+ }
+ function adjust(k,value){
+  const previous=current(r);pause();original=false;
+  let [a,b]=current(r);
+  if(k===0)a=clamp(value,Math.max(lo,b-90),b-8);
+  else b=clamp(value,a+8,Math.min(hi,a+90));
+  r.corrected_start=round(a)===r.start?null:round(a);
+  r.corrected_end=round(b)===r.end?null:round(b);
+  invalidateTiming(previous);draw();go(k?after()-1:before())
+ }
+ for(const [k,edge] of controls.entries()){
+  const line=document.createElement('div'),label=document.createElement('b'),slider=document.createElement('input'),time=document.createElement('span');
+  label.textContent=k?'End':'Start';line.className='row';line.append(label);
+  for(const d of [-5,-1,1,5]){
+   const btn=document.createElement('button');
+   btn.textContent=(d>0?'+':'')+d+'s';btn.setAttribute('aria-label',label.textContent+' '+btn.textContent);
+   btn.onclick=()=>adjust(k,current(r)[k]+d);line.append(btn)
+  }
+  time.className='readout '+edge+'Time';line.append(time);
+  slider.type='range';slider.step='.001';slider.min=lo;slider.max=hi;slider.className=edge;
+  slider.setAttribute('aria-label',label.textContent+' seconds');
+  slider.oninput=()=>adjust(k,Number(slider.value));
+  slider.onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();adjust(k,current(r)[k]+(['ArrowLeft','ArrowDown'].includes(e.key)?-.05:.05))}};
+  find('.bounds').append(line,slider)
+ }
+ first.onclick=()=>switchMode(true);revised.onclick=()=>switchMode(false);
+ find('.use').onclick=()=>{
+  const previous=current(r);
+  r.corrected_start=r.original[0]===r.start?null:r.original[0];
+  r.corrected_end=r.original[1]===r.end?null:r.original[1];
+  invalidateTiming(previous);switchMode(false)
+ };
+ find('.again').onclick=()=>start(true);
+ find('.reset').onclick=()=>{const previous=current(r);r.corrected_start=r.corrected_end=null;invalidateTiming(previous);switchMode(false)};
+ find('.final').onclick=()=>{pause();go(Math.max(before(),after()-2.5));start()};
+ seek.oninput=()=>{const t=Number(seek.value);go(Math.min(after()-.02,before()+t))};
+ find('.sound').onclick=e=>{v.muted=!v.muted;e.currentTarget.textContent=v.muted?'Unmute':'Mute'};
+ find('.full').onclick=()=>{if(v.requestFullscreen)v.requestFullscreen().catch(()=>{});else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()};
+ play.onclick=toggle;v.onclick=toggle;
+ v.onloadedmetadata=()=>go(before());
+ v.onerror=()=>show('Could not play this preview. Try opening the downloaded HTML file in Brave or Chrome.','error');
+ v.onplay=()=>{play.textContent='Ⅱ Pause';tick()};
+ v.onpause=()=>{if(v.paused){cancelAnimationFrame(frame);play.textContent=done?'↺ Play':'▶ Play'}};
+ v.ontimeupdate=()=>{if(!v.paused&&v.currentTime>=after()&&!v.seeking)tick();else position()};
+ v.onended=()=>{done=true;position()};
+ el.onkeydown=e=>{
+  if(/INPUT|SELECT|TEXTAREA|SUMMARY/.test(e.target.tagName))return;
+  if(e.key===' '&&!/BUTTON|A/.test(e.target.tagName)){e.preventDefault();toggle()}
+  if(e.key==='['||e.key===']'){e.preventDefault();adjust(e.key==='['?0:1,lo+v.currentTime)}
+ };
+ const caption=find('.caption p'), edit=find('.options textarea');
+ function invalidateCaption(previous){
+  if(previous===caption.textContent||r.rating!=='caption-dependent')return;
+  r.rating='unreviewed';find('.rating').value=r.rating;progress();
+  show('Caption changed. Please reassess this caption-dependent rating.');
+ }
+ function renderCaption(){
+  caption.textContent=r.custom_caption||r.tiktok_captions[(r.preferred_caption??1)-1];
+  el.querySelectorAll('.choice input').forEach((item,n)=>item.checked=r.preferred_caption===n+1)
+ }
+ for(const [j,txt] of r.tiktok_captions.entries()){
+  const label=document.createElement('label'),radio=document.createElement('input');
+  label.className='choice';radio.type='radio';radio.name='caption'+i;
+  label.append(radio,document.createTextNode((j+1)+'. '+txt));find('.options div').append(label);
+  radio.onchange=()=>{const previous=caption.textContent;r.preferred_caption=j+1;r.custom_caption='';edit.value='';renderCaption();invalidateCaption(previous)}
+ }
+ edit.oninput=()=>{const previous=caption.textContent;r.custom_caption=edit.value.trim();if(r.custom_caption)r.preferred_caption=null;renderCaption();invalidateCaption(previous)};
+ find('.copy').onclick=async e=>{const btn=e.currentTarget;try{await navigator.clipboard.writeText(caption.textContent);btn.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(caption);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);btn.textContent='Select & copy'}setTimeout(()=>btn.textContent='Copy',1600)};
+ find('.rating').onchange=e=>{r.rating=e.target.value;progress()};
+ for(const [field,key] of labels)find('.'+field).onchange=e=>r[key]=e.target.value===''?null:e.target.value==='y';
+ find('.reviewfields textarea').oninput=e=>r.notes=e.target.value;
+ function sync(){
+  pause();original=false;draw();if(v.readyState)go(before());
+  find('.rating').value=r.rating;edit.value=r.custom_caption;renderCaption();
+  for(const [field,key] of labels)find('.'+field).value=r[key]===null?'':r[key]?'y':'n';
+  find('.reviewfields textarea').value=r.notes
+ }
+ v.src=mediaSrc(c.section);sync();cards.push({v,pause,sync})
+}
+rows.forEach(mount);progress();
+document.querySelectorAll('.export').forEach(btn=>btn.onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));
+ a.download='StreamCut_Ratings_V41_'+sheet.video_id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+});
+const mutable=['rating','preferred_caption','custom_caption','notes','hook_ok','payoff_ok','corrected_start','corrected_end'];
+function valid(r,base){
+ for(const k of Object.keys(base))if(!mutable.includes(k)&&JSON.stringify(r[k])!==JSON.stringify(base[k]))return false;
+ const [a,b]=current(r), [lo,hi]=base.available;
+ return ['strong','acceptable','caption-dependent','reject','unreviewed'].includes(r.rating)
+   &&[r.hook_ok,r.payoff_ok].every(x=>[true,false,null].includes(x))
+   &&[null,1,2,3,4,5].includes(r.preferred_caption)
+   &&typeof r.custom_caption==='string'&&r.custom_caption.length<=250&&typeof r.notes==='string'&&r.notes.length<=1000
+   &&[r.corrected_start,r.corrected_end].every(x=>x===null||Number.isFinite(x))
+   &&lo<=a&&a<b&&b<=hi&&round(b-a)>=8&&round(b-a)<=90
+}
+document.querySelectorAll('.restore').forEach(btn=>btn.onclick=()=>$('#file').click());
+$('#file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  if(file.size>200000)throw Error();
+  const input=JSON.parse(await file.text());
+  if(!['video_id','review_id','plan_sha256','package_id'].every(k=>input[k]===sheet[k])||
+     input.ratings.length!==rows.length||!rows.every((r,i)=>valid(input.ratings[i],r)))throw Error();
+  if(rows.some(r=>r.rating!=='unreviewed'||mutable.slice(1).some(k=>r[k]!==null&&r[k]!==''))&&!confirm('Replace your current feedback with the saved ratings?'))return;
+  rows.forEach((r,i)=>{for(const k of mutable)r[k]=input.ratings[i][k];cards[i].sync()});progress();
+  show('Saved ratings loaded for this review.')
+ }catch{show('This file does not match the review. Your current choices are unchanged.','error')}
+ finally{e.target.value=''}
+};
+</script></body></html>

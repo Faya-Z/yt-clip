@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>StreamCut · Blind review</title>
+<style>
+*{box-sizing:border-box} :root{--ink:#151917;--muted:#59645f;--line:#d9dfdb;--lime:#c1fa7e;--green:#196343;--paper:#f3f5f0;--mono:ui-monospace,Consolas,monospace}body{margin:0;background:var(--paper);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink)}main,header>div{max-width:1136px;margin:auto;padding:0 28px}header{background:var(--ink);color:white}header>div,.row,.actions,.foot{display:flex;align-items:center;gap:10px}header>div{min-height:68px;justify-content:space-between;flex-wrap:wrap}.brand{font-weight:800;letter-spacing:-1px;font-size:23px;display:flex;align-items:center;gap:10px}.logo{display:inline-flex;gap:4px;transform:skew(-19deg)}.logo i{display:block;height:22px;width:8px;background:var(--lime)}.brand small{font:600 11px var(--mono);margin-left:6px;color:#adbaaf;letter-spacing:1.1px}.actions{flex-wrap:wrap}button,input,select,textarea{font:inherit;color:inherit}button,.btn,select{font-size:13px;font-weight:650;background:white;border:1px solid #cfd7d1;border-radius:8px;cursor:pointer;padding:9px 13px;text-decoration:none;white-space:nowrap}button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}button:hover,.btn:hover,select:hover{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}.primary{background:var(--lime);color:var(--ink);border-color:transparent}.dark{background:var(--ink);color:white;border-color:#4c554f}header button:hover{border-color:var(--lime)}.flag,.tiny{font:600 11px/1.45 var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:var(--green)}h1{font-size:clamp(34px,4.5vw,55px);line-height:1.08;letter-spacing:-.048em;margin:10px 0 12px}h2{font-size:26px;letter-spacing:-.03em;line-height:1.15;margin:6px 0 13px}p{margin:0 0 12px}.hero{padding:32px 0 18px;display:flex;justify-content:space-between;align-items:end;gap:20px}.hero p{color:var(--muted);margin-bottom:0;max-width:670px}.progress{min-width:158px;text-align:right;align-self:center}.progress strong{font:600 23px var(--mono);display:block}.bar{width:100%;height:5px;margin-top:8px;border-radius:4px;background:#dbe2d9;overflow:hidden}.bar i{display:block;height:100%;background:var(--green)}.hint{display:flex;gap:9px;align-items:center;font-size:13px;padding:12px 0 20px;color:var(--muted)}.hint:before{content:"";background:#cd8b2d;border-radius:50%;flex:0 0 8px;height:8px}.hint.ok:before{background:#30925c}.hint.error{color:#a32b20}article{border:1px solid var(--line);box-shadow:0 3px 7px #101f1810;border-radius:18px;background:white;padding:24px;display:grid;grid-template-columns:43fr 57fr;gap:26px;margin-bottom:20px}article>*{min-width:0}.media{background:var(--ink);position:relative;overflow:hidden;border-radius:11px;aspect-ratio:16/9}.media>img,video{width:100%;height:100%;display:block;object-fit:cover}video{object-fit:contain;background:black}.overlay{position:absolute;bottom:0;left:0;width:100%;display:flex;justify-content:space-between;align-items:end;padding:38px 13px 13px;background:linear-gradient(transparent,#09140edf);color:white;font:11px var(--mono)}.overlay .btn{font-family:Arial,sans-serif;font-weight:700;background:var(--lime);color:var(--ink);border:0}.time{display:flex;justify-content:space-between;align-items:center;margin:13px 0;font:600 14px var(--mono)}.time small{font:12px var(--mono);color:var(--muted)}.check{margin:12px 0 0;padding:12px 14px 12px;border-left:3px solid #a9d88b;background:#f4f8f0;font-size:14px;line-height:1.4}.check b{display:block;margin-bottom:3px}.tag{font:600 11px var(--mono);letter-spacing:.7px;color:#7a5720;background:#fff5e2;border-radius:5px;padding:5px 8px}.head{justify-content:space-between}.caption{background:#f1f7ed;border-radius:9px;padding:14px 16px;margin:12px 0 8px}.caption .row{justify-content:space-between}.caption p{font-size:19px;line-height:1.32;font-weight:700;letter-spacing:-.02em;margin:6px 0}.plain{border:0;background:none;font-weight:650;color:var(--green);padding:4px 6px}summary{cursor:pointer;font-size:14px;font-weight:600;padding:6px 0;color:#35483c}details{margin-top:4px}details[open] summary{margin-bottom:6px}.choice{display:flex;align-items:baseline;gap:9px;font-size:14px;padding:8px 5px;cursor:pointer;border-top:1px solid #edf1ed}.choice:hover{background:var(--paper)}input[type=radio]{margin:0;accent-color:var(--green)}textarea{width:100%;font-size:14px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:8px}select{color:var(--ink);min-width:0}label.row{display:flex;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;border-top:1px solid var(--line);margin-top:10px;padding-top:13px}.reviewfields .row{margin:8px 0;flex-wrap:wrap}.reviewfields select{font-weight:500}.foot{justify-content:space-between;font-size:13px;color:var(--muted);margin:20px 0 40px}.controls{background:#f4f6f2;border-radius:8px;padding:10px}.controls .row{margin:5px 0;justify-content:space-between}.controls button{padding:5px 8px;font:600 13px var(--mono)}.controls b{font:600 12px var(--mono);min-width:48px}.controls input{width:100%;accent-color:var(--green);margin:4px 0}.controls a{font-size:12px;color:var(--green)}.controls p{font-size:12px;color:var(--muted);margin:5px 0}.controls .play{font:600 13px Arial,sans-serif}.subtle{color:var(--muted);font-size:13px}.alt{display:block;color:var(--green);font-weight:500;font-size:12px;line-height:1.4;padding-top:3px}button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #4b8fc4;outline-offset:3px}[hidden]{display:none!important}
+@media(max-width:820px){main,header>div{padding:0 16px}header>div{padding:12px 16px}.hero{align-items:start;flex-direction:column;gap:12px;padding-top:22px}.progress{text-align:left;width:100%;align-self:start}.progress strong{display:inline;font-size:15px;margin-right:5px}article{grid-template-columns:1fr;padding:16px;gap:18px}.foot{flex-wrap:wrap}h2{font-size:24px}.brand small{font-size:10px}.hint{padding-top:0}.controls button{padding:6px}.caption p{font-size:18px}}
+@media(max-width:390px){.time{font-size:12px}.time small{font-size:11px}.brand{font-size:21px}.controls .row{gap:3px}.controls b{min-width:42px}label.row{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header><div><div class="brand"><span class="logo"><i></i><i></i></span>StreamCut <small>RESEARCH / 04</small></div><div class="actions"><button class="dark" id="load">＋ Open footage ZIP</button><input id="zip" type="file" accept=".zip" hidden><button class="primary export">Save ratings ↓</button></div></div></header>
+<main>
+<div class="hero"><div><div id="eyebrow" class="flag"></div><h1 id="title"></h1><p id="intro"></p></div><div class="progress"><strong id="count"></strong><span class="tiny">Rated</span><div class="bar"><i id="progress"></i></div></div></div>
+<div role="status" id="message" class="hint">Stills are approximate. Open each replay on YouTube or load the collector ZIP above to play and trim locally.</div>
+<section id="cards"></section>
+<div class="foot"><div>Choices stay in this tab until you save them. No ratings are sent automatically.</div><button class="dark export">Save ratings ↓</button></div>
+</main>
+<template id="card">
+<article>
+<div>
+<div class="media"><img alt=""><div class="overlay"><a target="_blank" rel="noopener noreferrer" class="btn watch">Watch on YouTube ↗︎</a><span></span></div><video hidden controls playsinline preload="metadata"></video></div>
+<div class="time"><span></span><small></small></div>
+<div class="controls" hidden><div class="row"><button class="play dark">▶ Play cut</button><a target="_blank" rel="noopener noreferrer">YouTube ↗</a><button class="reset">Reset</button></div>
+<div class="bounds"></div><p class="advice"></p><p>Drag either cut point. Space plays the cut. Use [ and ] to set the edges at the playhead.</p></div>
+<div class="check"><b>Timing check</b><span></span></div>
+</div>
+<div>
+<div class="row head"><span class="tiny index"></span><span class="tag">Needs footage</span></div>
+<h2></h2><p class="detail"></p>
+<div class="caption"><div class="row"><span class="tiny">TikTok caption</span><button class="plain copy">Copy</button></div><p></p></div>
+<details class="options"><summary>Choose from 5 captions</summary><div></div><label class="subtle">Your edit<textarea rows="2" maxlength="180" placeholder="Optional custom caption"></textarea></label></details>
+<label class="row">Worth clipping?<select class="rating"><option value="unreviewed">Unreviewed</option><option value="strong">Strong</option><option value="acceptable">Decent</option><option value="caption-dependent">Depends on caption</option><option value="reject">Skip</option></select></label>
+<details class="reviewfields"><summary>Hook, ending and notes</summary><div class="row">
+<select aria-label="Opening" class="hook"><option value="">Opening</option><option value="y">Hook works</option><option value="n">Weak hook</option></select>
+<select aria-label="Ending" class="payoff"><option value="">Ending</option><option value="y">Good ending</option><option value="n">Needs a trim</option></select></div>
+<textarea rows="2" maxlength="1000" placeholder="What would you change?" aria-label="Notes"></textarea></details>
+</div>
+</article>
+</template>
+<script>
+"use strict";
+const data=/*DATA*/, {sheet,info}=data, rows=sheet.ratings, $=q=>document.querySelector(q), cards=[];
+const fmt=t=>{let n=Math.round(t*100);return [Math.floor(n/6000),Math.floor(n/100)%60].map(x=>(''+x).padStart(2,'0')).join(':')+'.'+(''+n%100).padStart(2,'0')};
+const show=(text,kind='ok')=>{ $('#message').className='hint '+kind; $('#message').textContent=text };
+const clipStart=r=>r.corrected_start??r.start,clipEnd=r=>r.corrected_end??r.end;
+const clipUrl=r=>'https://www.youtube.com/watch?v='+encodeURIComponent(sheet.video_id)+'&t='+Math.floor(clipStart(r))+'s';
+$('#eyebrow').textContent='Blind review   /   '+info.place;
+$('#title').textContent=info.stream;
+$('#intro').textContent=rows.length+' picks from '+data.windows+' automatically selected windows. I compared two subtitle tracks with storyboard stills. Watch the cuts before rating them.';
+function progress(){let n=rows.filter(r=>r.rating!='unreviewed').length;$('#count').textContent=n+' / '+rows.length;$('#progress').style.width=100*n/rows.length+'%'}
+for(const [i,r] of rows.entries()){
+ const c=info.clips[i],el=$('#card').content.firstElementChild.cloneNode(true),find=q=>el.querySelector(q);
+ $('#cards').append(el);
+ const state={el,find,r,c,v:find('video'),render,trim:false};cards.push(state);
+ find('h2').textContent=c.title;find('.index').textContent='PICK 0'+(i+1)+' / 0'+rows.length;
+ find('img').src=c.src;find('img').alt='Approximate storyboard still for '+c.title;
+ find('.overlay span').textContent='Still ~'+fmt(c.time).slice(0,-3);
+ find('.detail').textContent=c.detail;find('.check span').textContent=c.check;
+ function render(){
+  const a=clipStart(r),b=clipEnd(r); find('.time span').textContent=fmt(a)+' – '+fmt(b);find('.time small').textContent=(b-a).toFixed(2)+' s';
+  find('.watch').href=find('.controls a').href=clipUrl(r);
+  for(const edge of ['start','end']){const input=find('.'+edge);if(input)input.value=edge==='start'?a:b}
+ }
+ render();
+ const caption=find('.caption p');caption.textContent=r.tiktok_captions[0];
+ r.custom_caption='';
+ for(const [j,txt] of r.tiktok_captions.entries()){
+  const label=document.createElement('label'),radio=document.createElement('input');
+  label.className='choice';radio.type='radio';radio.name='caption'+i;
+  label.append(radio,document.createTextNode((j+1)+'. '+txt));find('.options div').append(label);
+  radio.onchange=()=>{r.preferred_caption=j+1;r.custom_caption='';find('.options textarea').value='';caption.textContent=txt};
+ }
+ find('.options textarea').oninput=e=>{r.custom_caption=e.target.value.trim();caption.textContent=r.custom_caption||r.tiktok_captions[(r.preferred_caption??1)-1]};
+ find('.copy').onclick=async e=>{const btn=e.currentTarget;try{await navigator.clipboard.writeText(caption.textContent);btn.textContent='Copied'}catch{let range=document.createRange();range.selectNodeContents(caption);let sel=getSelection();sel.removeAllRanges();sel.addRange(range);btn.textContent='Select & copy'}setTimeout(()=>btn.textContent='Copy',1600)};
+ find('.rating').onchange=e=>{r.rating=e.target.value;progress()};
+ for(const [field,k] of [['hook','hook_ok'],['payoff','payoff_ok']])find('.'+field).onchange=e=>r[k]=e.target.value===''?null:e.target.value==='y';
+ find('.reviewfields textarea').oninput=e=>r.notes=e.target.value;
+}
+progress();
+document.querySelectorAll('.export').forEach(btn=>btn.onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(sheet,null,2)],{type:'application/json'}));a.download='StreamCut_Ratings_'+sheet.video_id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+});
+// This reader supports only the small, flat archives emitted by footage_collect.py.
+function check(ok){if(!ok)throw Error('Invalid footage')}
+async function unpack(file){
+ check(file.size<=65*1024*1024);
+ const bytes=new Uint8Array(await file.arrayBuffer()),dv=new DataView(bytes.buffer),entries=new Map();
+ const u16=p=>dv.getUint16(p,true),u32=p=>dv.getUint32(p,true),decode=x=>new TextDecoder().decode(x);
+ const e=bytes.length-22;check(u32(e)===0x06054b50&&u16(e+10)<=13);
+ let pos=u32(e+16);
+ for(let i=0;i<u16(e+10);i++){
+  check(u32(pos)===0x02014b50);
+  let size=u32(pos+20),raw=u32(pos+24),method=u16(pos+10),len=u16(pos+28),loc=u32(pos+42);
+  let name=decode(bytes.subarray(pos+46,pos+46+len));
+  check(!entries.has(name)&&/^(footage\.json|section_0[1-6]\.(mp4|json))$/.test(name)&&u32(loc)===0x04034b50);
+  const a=loc+30+u16(loc+26)+u16(loc+28);
+  check(a+size<=u32(e+16)&&raw<=24*1024*1024);
+  entries.set(name,{method,raw,data:bytes.subarray(a,a+size)});
+  pos+=46+len+u16(pos+30)+u16(pos+32);
+ }
+ const record=entries.get('footage.json');check(record&&record.raw<524288);
+ let raw=record.data;
+ if(record.method===8){
+  const reader=new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  raw=new Uint8Array(record.raw);let p=0;
+  while(true){let x=await reader.read();if(x.done)break;if(p+x.value.length>raw.length){await reader.cancel();throw Error('Too large')}raw.set(x.value,p);p+=x.value.length}
+  check(p===record.raw);
+ }else check(record.method===0);
+ const report=JSON.parse(decode(raw));
+ check(report.schema===1&&report.video_id===sheet.video_id&&report.plan_sha256===sheet.plan_sha256&&report.sections.length<=6);
+ if(!report.sections.length){show('That ZIP contains a diagnostic. Send it back in chat so I can check the failure.','error');return}
+ const pending=new Map();
+ for(const s of report.sections){
+  let media=entries.get(s.name+'.mp4');
+  check(media&&media.method===0&&media.data.length===s.bytes&&Number.isFinite(s.source_start)&&Number.isFinite(s.source_end));
+  const hash=await crypto.subtle.digest('SHA-256',media.data);
+  check([...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('')===s.sha256);
+  for(const clip of s.clips){
+   const card=cards.find(x=>x.c.key===clip.clip_id);
+   check(card&&!pending.has(card)&&card.r.start===clip.start&&card.r.end===clip.end&&s.source_start<=clip.start&&s.source_end>=clip.end&&s.source_end-s.source_start<=160);
+   pending.set(card,[s,clip,new Blob([media.data],{type:'video/mp4'})]);
+  }
+ }
+ check(pending.size>0);
+ for(const [card,args] of pending)attach(card,...args);
+ show(pending.size+' of '+rows.length+' cuts loaded from this ZIP. The timing buttons change your local preview and saved ratings only.');
+}
+function attach(state,s,clip,blob){
+ const {el,find,r,v,render}=state,offset=s.source_start;
+ if(state.url)URL.revokeObjectURL(state.url);
+ state.url=URL.createObjectURL(blob);v.src=state.url;
+ find('img').hidden=find('.overlay').hidden=true;v.hidden=find('.controls').hidden=false;
+ find('.tag').textContent='Local preview';find('.tag').style='color:#226042;background:#ecf7df';
+ const lo=Math.max(r.start-15,offset,0), hi=Math.min(r.end+15,s.source_end,data.duration);
+ const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
+ if(clipStart(r)<lo||clipEnd(r)>hi){r.corrected_start=r.corrected_end=null}
+ function set(edge,t){
+  v.pause();state.trim=false;
+  let a=clipStart(r),b=clipEnd(r);
+  if(edge==='start')a=clamp(t,Math.max(lo,b-90),b-8);
+  else b=clamp(t,a+8,Math.min(hi,a+90));
+  const round=x=>Math.round(x*1000)/1000;
+  r.corrected_start=round(a)===r.start?null:round(a);
+  r.corrected_end=round(b)===r.end?null:round(b);
+  render();v.currentTime=(edge==='start'?a:Math.max(a,b-1))-offset
+ }
+ const bounds=find('.bounds');bounds.replaceChildren();
+ for(const edge of ['start','end']){
+  const line=document.createElement('div'),label=document.createElement('b'),slider=document.createElement('input');
+  label.textContent=edge==='start'?'Start':'End';line.className='row';line.append(label);
+  for(const delta of [-5,-1,1,5]){
+   const b=document.createElement('button');b.textContent=(delta>0?'+':'')+delta+'s';
+   b.setAttribute('aria-label',label.textContent+' '+b.textContent);
+   b.onclick=()=>set(edge,(edge==='start'?clipStart(r):clipEnd(r))+delta);line.append(b)
+  }
+  slider.type='range';slider.step='.05';slider.min=lo;slider.max=hi;slider.className=edge;slider.setAttribute('aria-label',label.textContent+' seconds');slider.oninput=()=>set(edge,Number(slider.value));
+  bounds.append(line,slider);
+ }
+ const advice=s.audio?clip.suggestion:null;
+ find('.advice').textContent=advice&&Number.isFinite(advice.start)&&Number.isFinite(advice.end)?'Audio timing suggestion  '+fmt(advice.start)+' – '+fmt(advice.end)+'  ·  Check by ear before changing.':'';
+ v.onloadedmetadata=()=>{v.currentTime=clipStart(r)-offset};
+ v.onerror=()=>{find('.tag').textContent='Unsupported video';show('Playback failed in this browser. Open the page in Brave or use the YouTube link.','error')};
+ v.onplay=()=>cards.forEach(other=>{if(other.v!==v)other.v.pause()});
+ v.onpause=()=>{find('.play').textContent='▶ Play cut';state.trim=false};
+ v.ontimeupdate=()=>{if(state.trim&&v.currentTime+offset>=clipEnd(r)){v.pause();v.currentTime=clipEnd(r)-offset}};
+ function play(){
+  if(!v.paused){v.pause();return}
+  v.currentTime=clipStart(r)-offset;state.trim=true;find('.play').textContent='Pause';v.play().catch(()=>{state.trim=false})
+ }
+ find('.play').onclick=play;
+ find('.reset').onclick=()=>{v.pause();state.trim=false;r.corrected_start=r.corrected_end=null;render();v.currentTime=r.start-offset};
+ el.tabIndex=0;
+ el.onkeydown=e=>{
+  if(/INPUT|SELECT|TEXTAREA|SUMMARY/.test(e.target.tagName))return;
+  if(e.key===' '&&!/BUTTON|VIDEO|A/.test(e.target.tagName)){e.preventDefault();play()}
+  if(e.key==='['||e.key===']'){e.preventDefault();set(e.key==='['?'start':'end',offset+v.currentTime)}
+ };
+ render()
+}
+$('#load').onclick=()=>$('#zip').click();
+$('#zip').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;$('#load').disabled=true;
+ try{await unpack(file)}catch{show('Could not open this file. Use the matching StreamCut footage ZIP in a recent version of Brave or Chrome.','error')}
+ finally{e.target.value='';$('#load').disabled=false}
+};
+</script>
+</body></html>
