@@ -23,7 +23,22 @@ MAX_UPLOAD=128*1024**2
 MAX_JSON=16*1024
 COMPLETE={'previews_ready','previews_ready_with_deferred_leads','no_media_candidates'}
 
+STAGES={f'Stage: {name}':name for name in ('Collecting evidence','Preparing saved evidence','Discovery','Planning','Footage','Editing evidence','Editorial refinement','Rendering')}
+
 class UserError(ValueError):pass
+
+def journal_usage(job):
+    totals=dict(input_tokens=0,output_tokens=0,total_tokens=0);count=0
+    for path in (job/'requests').glob('*.json'):
+        if not re.fullmatch(r'[0-9]{6}\.json',path.name):continue
+        row=small_json(path,{}) or {}
+        if not isinstance(row,dict):continue
+        usage=row.get('usage',{})
+        if not isinstance(usage,dict) or not usage:continue
+        if any(type(v) is not int or v<0 for v in usage.values()):continue
+        count+=1
+        for k in totals:totals[k]+=usage.get(k,0)
+    return dict(usage_records=count,reported_tokens=totals)
 
 def small_json(path,default=None):
     try:
@@ -107,6 +122,7 @@ class Controller:
         # Logs are rendered as text. Do not include OAuth URLs or signed media URLs.
         line=re.sub(r'https?://[^\s\"\'<>]+',lambda m: m[0] if m[0].startswith('https://chatgpt.com/settings/') else '[URL omitted]',str(line))
         with self.lock:
+            if self.run and line.strip() in STAGES:self.run['phase']=STAGES[line.strip()]
             self.serial+=1;self.lines.append({'id':self.serial,'text':line[:2000]})
     def start(self,data):
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
@@ -246,7 +262,7 @@ class Controller:
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
                 d=self.saved(p.name,details=False)
-                jobs.append({k:d[k] for k in ('id','status','saved_batches','total_batches','attempts','settings')}|{'usage':d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime)})
+                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime)})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
         return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None)

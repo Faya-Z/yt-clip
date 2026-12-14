@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse, contextlib, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import pipeline as p
+import discovery_v68 as discovery
 import cloud_editor as cloud
 import account_store
 import edit_job as edit
@@ -20,7 +21,7 @@ EDITORIAL_ERRORS=frozenset({
     'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
     'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
     'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
-    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.'
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs'
 })
 def editorial_error(exc):
     if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
@@ -107,6 +108,9 @@ class RequestBudget:
             row.update(status='received',response_sha256=hashlib.sha256(raw.encode()).hexdigest());write(dest,row);return raw
         except BaseException as exc:
             row.update(status='interrupted' if isinstance(exc,KeyboardInterrupt) else 'failed',error_category=type(exc).__name__);write(dest,row);raise
+    def has_pending(self,model,content,instructions):
+        key=fingerprint(dict(model=model,content=content,instructions=instructions))
+        return (self.root/'pending'/f'{key}.json').is_file()
     def editorial(self,session,model,content,instructions,commit):
         """Recover a completed but not yet committed response; never bypass validation."""
         if self.stop_path and self.stop_path.exists():raise Pause('Pause requested.')
@@ -266,11 +270,11 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
     bind(root/'settings.json',dict(schema=1,video_id=vid,model=model,max_seconds=max_seconds,local_sha256=p.digest(local) if local else None))
     summary=dict(schema=1,video_id=vid,status='in_progress',previews=0)
     try:
-        progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
-        while not progress['review_complete']:
-            if not budget.remaining and not budget.recoverable:raise Pause('Discovery paused at request cap.')
-            progress=p.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
-        _,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets));pages=plan_pages(m,ledger,max_seconds,local is not None)
+        emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
+        while not progress['review_complete'] or (job/'active_discovery_v68.json').exists():
+            if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
+            progress=discovery.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
+        emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets));pages=plan_pages(m,ledger,max_seconds,local is not None)
         bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
         if not pages['pages']:
             summary['status']='media_budget_deferred' if pages['deferred'] else 'no_media_candidates';return summary
@@ -282,11 +286,11 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
             page=root/f'page_{i:03}'
             if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
             emit(f'Media and editing {i}/{len(pages["pages"])}')
-            footage=collect_page(page,plan,local);evidence=prepare_edit(page,footage,plan,signals)
+            emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
             while edit.finish(evidence,allow_partial=True)['status']!='proposed':
                 if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
                 edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
-            mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
+            emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
         summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
     except EditorialRejected as exc:
         summary.update(status='paused',reason=str(exc));return summary
@@ -310,7 +314,7 @@ def main():
         if a.name and not re.fullmatch('[A-Za-z0-9_-]{1,40}',a.name):raise ValueError('Invalid job suffix')
         root=(a.jobs/(vid+('-'+a.name if a.name else ''))).resolve()
         with locked(root):
-            emit('Job: '+str(root));job=prepare_source(root,vid,bundle);emit(json.dumps(p.progress(job),indent=2))
+            emit('Job: '+str(root));emit('Stage: Preparing saved evidence' if (root/'source.zip').is_file() else 'Stage: Collecting evidence');job=prepare_source(root,vid,bundle);emit(json.dumps(p.progress(job),indent=2))
             if a.prepare_only:return 0
             budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file)
             if not budget.remaining and not budget.recoverable:raise Pause('Job request cap reached or pause requested; no sign-in.')
