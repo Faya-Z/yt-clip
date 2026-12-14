@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse, contextlib, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import pipeline as p
-import discovery_v68 as discovery
+import discovery_v69 as discovery
 import cloud_editor as cloud
 import account_store
 import edit_job as edit
@@ -271,7 +271,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
     summary=dict(schema=1,video_id=vid,status='in_progress',previews=0)
     try:
         emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
-        while not progress['review_complete'] or (job/'active_discovery_v68.json').exists():
+        while not progress['review_complete'] or (job/'active_discovery_v68.json').exists() or (job/discovery.MARKER).exists():
             if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
             progress=discovery.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
         emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets));pages=plan_pages(m,ledger,max_seconds,local is not None)
@@ -307,7 +307,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
         summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=12);ap.add_argument('--job-requests',type=int,default=100);ap.add_argument('--max-seconds',type=int,default=540);ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
     try:
         if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600):raise ValueError('Invalid budget')
         bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
