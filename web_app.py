@@ -13,6 +13,7 @@ import review_v73 as human
 import review_hd as hd
 import feedback_v80 as feedback
 import export_workflow_v81 as workflow
+import download_exports_v83 as delivery
 import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
@@ -222,13 +223,40 @@ class Controller:
                     found=hd.available(job,page,cid,1080,verify=True)
                     if found and human.batch.sha(found[0])==found[1]['sha256']:
                         file=workflow.save_copy(job,page,cid,1080,*found)
+                        downloaded,warning=self.deliver(file,found[1]['sha256'])
                         if data.get('consent') is True:workflow.set_authorized(self.root,True)
-                        self.lines.clear();self.run=dict(job_id=jid,kind='export',running=False,pause_requested=False,exit_code=0,started=int(time.time()),ended=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=1080,phase='complete',progress={'phase':'complete','percent':100},output=str(file.relative_to(job)),output_bytes=file.stat().st_size,reused=True)
+                        self.lines.clear();self.run=dict(job_id=jid,kind='export',running=False,pause_requested=False,exit_code=0,started=int(time.time()),ended=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=1080,phase='complete',progress={'phase':'complete','percent':100},output=str(file.relative_to(job)),output_bytes=file.stat().st_size,reused=True,download_path=downloaded,delivery_warning=warning)
                         self.log('Existing verified export reused · no download or render.\n')
+                        if warning:self.log(warning+'\n')
                         return dict(self.run)
             except runner.Pause:raise UserError('Job is already running.') from None
             if data.get('consent') is True:workflow.set_authorized(self.root,True)
             return self.start_local_export(jid,page,cid,dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True))
+    def deliver(self,file,digest, destination=None):
+        try:return str(delivery.save(self.root,file,digest,destination=destination)),None
+        except (OSError,ValueError):return None,'Video verified in job Exports, but copying to the download folder failed. Retry saving from Exports; no rendering needed.'
+    def export_library(self):
+        rows=[]
+        for job in self.jobs.glob('*'):
+            if not JOB_ID.fullmatch(job.name) or not job.is_dir() or job.is_symlink():continue
+            archive=job/'Exports'
+            if archive.is_symlink():continue
+            for path in archive.glob('*.mp4'):
+                if not delivery.NAME.fullmatch(path.name) or not path.name.startswith(job.name+'_page_') or path.is_symlink():continue
+                try:
+                    st=path.stat();rows.append(dict(job_id=job.name,name=path.name,bytes=st.st_size,updated=int(st.st_mtime)))
+                except OSError:continue
+        rows.sort(key=lambda r:r['updated'],reverse=True)
+        return dict(folder=str(delivery.folder(self.root)),items=rows[:500],total=len(rows))
+    def delivery_action(self,action,data):
+        with self.lock:
+            if action=='open':return dict(folder=delivery.open_folder(self.root))
+            if self.run and self.run['running']:raise UserError('Finish the current export before changing or copying files.')
+            if action=='settings':return dict(folder=delivery.set_folder(self.root,data.get('folder')))
+            if action=='copy':
+                job=self.path(data.get('job_id'));path,digest=delivery.archived(job,data.get('name'))
+                output=delivery.save(self.root,path,digest);return dict(path=str(output))
+            raise UserError('Invalid export action.')
     def bulk_export(self,jid,data):
         """Only explicitly selected, validated choices; serial export, no new AI or implicit approvals."""
         job=self.path(jid);items=data.get('items') if isinstance(data,dict) else None
@@ -271,6 +299,7 @@ class Controller:
                 hd.approved(job,page,cid,res,cap)
             self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=res,phase='starting',progress={})
             pairs=batch or [(page,cid)]
+            destination=delivery.folder(self.root) if options.get('auto_save') is True and res!=360 else None
             if batch:self.run.update(bulk_total=len(pairs),bulk_index=0,bulk_results=[])
             self.export_cancel=threading.Event()
             self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
@@ -289,7 +318,7 @@ class Controller:
                             if self.export_cancel.is_set():raise export_progress.Cancelled('Export cancelled')
                             with self.lock:
                                 self.run.update(page=pg,clip_id=clip,phase='starting',progress={})
-                                self.run.pop('output',None);self.run.pop('output_bytes',None);self.run.pop('error',None)
+                                self.run.pop('output',None);self.run.pop('output_bytes',None);self.run.pop('error',None);self.run.pop('download_path',None);self.run.pop('delivery_warning',None)
                                 if batch:self.run['bulk_index']=index;self.log(f'Export {index}/{len(pairs)} · {pg}/{clip}\n')
                             try:
                                 if res==360:human.render_local(job,pg,clip,callback=report,cancel=self.export_cancel)
@@ -299,10 +328,12 @@ class Controller:
                                     found=hd.available(job,pg,clip,res,verify=True)
                                     if not found:raise ValueError('Verified export not found for automatic saving')
                                     file=workflow.save_copy(job,pg,clip,res,*found)
-                                    with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size)
+                                    downloaded,warning=self.deliver(file,found[1]['sha256'],destination)
+                                    with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size,download_path=downloaded,delivery_warning=warning)
+                                    if warning:self.log(warning+'\n')
                                 report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n')
                                 if batch:
-                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete',output=self.run.get('output'))]
+                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete',output=self.run.get('output'),download_path=self.run.get('download_path'),delivery_warning=self.run.get('delivery_warning'))]
                             except export_progress.Cancelled:raise
                             except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
                                 if not batch:raise
@@ -446,6 +477,13 @@ def create_app(controller,host,token):
         return FileResponse(ROOT/'web'/name,media_type='application/javascript' if name.endswith('.js') else 'text/css')
     @app.get('/api/state')
     def state(after:int=0):return controller.snapshot(max(0,after))
+    @app.get('/api/downloads')
+    def downloads():return controller.export_library()
+    @app.post('/api/downloads/{action}')
+    def download_action(action:str,data:dict):
+        try:return controller.delivery_action(action,data)
+        except ValueError as exc:raise UserError(str(exc)) from None
+        except (OSError,TypeError,KeyError):raise UserError('Could not access the download folder. Check its path, permissions and available disk space.') from None
     @app.get('/api/storage')
     def storage_status():return controller.storage_status()
     @app.post('/api/jobs/{jid}/evict-hd')

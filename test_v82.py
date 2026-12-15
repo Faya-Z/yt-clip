@@ -5,6 +5,7 @@ from unittest.mock import Mock,patch
 from fastapi.testclient import TestClient
 import web_app as web, review_hd as hd, review_v73 as r
 import export_workflow_v81 as workflow
+import download_exports_v83 as delivery
 import test_review_v75 as fixtures
 from test_web_app import VID, HOST, TOKEN, AUTH, write_json
 
@@ -21,6 +22,7 @@ class ExportReuse(unittest.TestCase):
         subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc2=size=1920x1080:rate=24','-f','lavfi','-i','sine=frequency=440','-t','4','-c:v','libx264','-threads','4','-preset','ultrafast','-c:a','aac',str(source)],check=True,timeout=40)
         write_json(root/'source.json',dict(identity=ident,sha256=r.batch.sha(source),media=r.batch.probe(source),network_bytes=0,network_requests=0,transport='fixture'))
         account=Mock();account.status.return_value=dict(status='connected',detail='Fixture',saved=True,checked=int(time.time()))
+        dest=self.root/'TestDownloads';dest.mkdir(exist_ok=True);delivery.set_folder(self.root,str(dest))
         controller=web.Controller(self.root,account=account);url=f'/api/jobs/{VID}/review/page_001/c0000/approve-export'
         try:
             with TestClient(web.create_app(controller,HOST,TOKEN),base_url='http://'+HOST) as client:
@@ -39,7 +41,7 @@ class ExportReuse(unittest.TestCase):
                 self.assertIsNone(hd.covering_source(newroot,newident|{'preview_sha256':'0'*64}))
                 source.write_bytes(b'corrupt');self.assertIsNone(hd.covering_source(newroot,newident))
         finally:
-            controller.close();shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
+            controller.close();shutil.rmtree(dest,ignore_errors=True);shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
 
     def test_explicit_bulk_serial_cache_and_validation(self):
         r.prepare(self.job,'page_001','c0000')
@@ -50,6 +52,7 @@ class ExportReuse(unittest.TestCase):
         write_json(root/'source.json',dict(identity=ident,sha256=r.batch.sha(source),media=r.batch.probe(source),network_bytes=0,network_requests=0,transport='fixture'))
         second=self.job/'page_002';shutil.copytree(self.page,second)
         account=Mock();account.status.return_value=dict(status='connected',detail='Fixture',saved=True,checked=int(time.time()))
+        dest=self.root/'TestDownloads';dest.mkdir(exist_ok=True);delivery.set_folder(self.root,str(dest))
         controller=web.Controller(self.root,account=account);url=f'/api/jobs/{VID}/bulk-export'
         one=dict(page='page_001',clip_id='c0000',review=data|{'caption':'Changed first caption'})
         two=dict(page='page_002',clip_id='c0000',review=data|{'caption':'Changed second caption'})
@@ -62,7 +65,7 @@ class ExportReuse(unittest.TestCase):
                 response=submit([one,two]);self.assertEqual(response.status_code,200,response.text)
                 controller.worker.join(90);self.assertFalse(controller.worker.is_alive());self.assertEqual(controller.run['exit_code'],0,controller.run)
                 self.assertEqual([(x['page'],x['status']) for x in controller.run['bulk_results']],[('page_001','complete'),('page_002','complete')]);self.assertEqual(len(list((self.job/'Exports').glob('*.mp4'))),2)
-                self.assertTrue(all((self.job/x['output']).is_file() for x in controller.run['bulk_results']))
+                self.assertTrue(all((self.job/x['output']).is_file() for x in controller.run['bulk_results']));self.assertEqual(len(list(dest.glob('*.mp4'))),2);self.assertTrue(all(Path(x['download_path']).is_file() and r.batch.sha(Path(x['download_path']))==r.batch.sha(self.job/x['output']) for x in controller.run['bulk_results']))
                 with patch.object(hd.p,'source_cache',side_effect=AssertionError('Repeated source retrieval')):
                     response=submit([one,two],False);self.assertEqual(response.status_code,200,response.text);controller.worker.join(30);self.assertEqual(controller.run['exit_code'],0,controller.run)
                 self.assertEqual(len(list((self.job/'Exports').glob('*.mp4'))),2)
@@ -74,7 +77,7 @@ class ExportReuse(unittest.TestCase):
                     response=submit([one,two],False);self.assertEqual(response.status_code,200,response.text);controller.worker.join(30)
                 self.assertEqual(controller.run['exit_code'],1);self.assertEqual([x['status'] for x in controller.run['bulk_results']],['failed','complete']);self.assertEqual(len(list((self.job/'Exports').glob('*.mp4'))),2)
         finally:
-            controller.close();shutil.rmtree(second,ignore_errors=True);shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
+            controller.close();shutil.rmtree(dest,ignore_errors=True);shutil.rmtree(second,ignore_errors=True);shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
 
 class Preparation(unittest.TestCase):
     def test_real_preparation_progress_and_exact_clock(self):

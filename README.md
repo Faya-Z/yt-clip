@@ -1,3 +1,7 @@
+# StreamCut V8.3 — automatic delivery and interface cleanup
+
+Single and bulk one-click exports automatically copy each verified MP4 to the Windows Downloads known folder / StreamCut (or a custom existing folder in Settings), preserving the verified job copy. Exports shows archived files and provides safe copy retry and Open download folder. Duplicate legacy review/export controls removed; existing APIs and saved files remain compatible. V8.2 caching, timing, source preparation and V8 editorial/presentation policies remain unchanged. See the checkpoint for native Windows validation and remaining tests. The optional mocked browser acceptance script is `python test_browser_v83.py`; earlier optional browser scripts describe historical layouts.
+
 # StreamCut V8.2 — compact review and verified export acceptance candidate
 
 V8.2 adds state-aware export reuse, verified enclosing-source reuse for V3 cuts, faster HD preparation with real progress, compact review controls and explicit serial bulk export. V8.1 automatic defaults, verified 1080p output and persistent selected-HD authorization remain. See the current checkpoint for measured benchmark limitations.

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import web_app as web
 import export_progress_v81 as progress
 import export_workflow_v81 as workflow
+import download_exports_v83 as delivery
 import presentation_v80 as v3
 import review_v73 as r
 import review_hd as hd
@@ -43,6 +44,7 @@ class Workflow(unittest.TestCase):
         r.prepare(self.job,'page_001','c0000')
         data=self.payload(start_ms=13000,end_ms=15000,style='v3',placement='auto',subtitles='primary',subtitle_size=94,size=58)
         account=Mock();account.status.return_value=dict(status='connected',detail='Fixture',saved=True,checked=int(time.time()))
+        dest=self.root/'TestDownloads';dest.mkdir(exist_ok=True);delivery.set_folder(self.root,str(dest))
         c=web.Controller(self.root,account=account);prefix=f'/api/jobs/{VID}/review/page_001/c0000/approve-export'
         # Seed an exact, verified synthetic HD source, so the complete real render
         # workflow can run offline without any network or model call.
@@ -55,12 +57,12 @@ class Workflow(unittest.TestCase):
                 subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc2=size=1920x1080:rate=24','-f','lavfi','-i','sine=frequency=440','-t','2','-c:v','libx264','-threads','4','-preset','ultrafast','-c:a','aac',str(source)],check=True,timeout=30)
                 write_json(root/'source.json',dict(identity=ident,sha256=r.batch.sha(source),media=r.batch.probe(source),network_bytes=0,network_requests=0,transport='fixture'))
                 response=client.post(prefix,json={'review':data,'consent':True},headers=AUTH);self.assertEqual(response.status_code,200,response.text)
-                c.worker.join(90);self.assertFalse(c.worker.is_alive());self.assertEqual(c.run['exit_code'],0,c.run);self.assertEqual(c.run['phase'],'complete');self.assertTrue(workflow.authorized(self.root));path=self.job/c.run['output'];self.assertTrue(path.is_file());self.assertEqual(r.batch.probe(path)['height'],1920)
+                c.worker.join(90);self.assertFalse(c.worker.is_alive());self.assertEqual(c.run['exit_code'],0,c.run);self.assertEqual(c.run['phase'],'complete');self.assertTrue(workflow.authorized(self.root));path=self.job/c.run['output'];self.assertTrue(path.is_file());self.assertEqual(r.batch.probe(path)['height'],1920);self.assertEqual(Path(c.run['download_path']).parent,dest);self.assertEqual(r.batch.sha(Path(c.run['download_path'])),r.batch.sha(path))
                 self.assertTrue(any('Rendering' in line['text'] for line in c.lines));self.assertTrue(any('Verifying' in line['text'] for line in c.lines))
                 with patch.object(hd.p,'source_cache',side_effect=AssertionError('Cached export must not retrieve again')):
                     response=client.post(prefix,json={'review':data},headers=AUTH);self.assertEqual(response.status_code,200,response.text);c.worker.join(30);self.assertEqual(c.run['exit_code'],0,c.run)
                 self.assertEqual(len(list((self.job/'Exports').glob('*.mp4'))),1)
                 self.assertEqual(client.post('/api/export-preference',json={'enabled':False},headers=AUTH).status_code,200)
                 self.assertFalse(workflow.authorized(self.root));self.assertEqual(client.post(prefix,json={'review':data},headers=AUTH).status_code,400)
-        finally:c.close();shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
+        finally:c.close();shutil.rmtree(dest,ignore_errors=True);shutil.rmtree(self.page/'review_hd',ignore_errors=True);shutil.rmtree(self.job/'Exports',ignore_errors=True)
 if __name__=='__main__':unittest.main()
