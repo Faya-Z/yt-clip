@@ -49,6 +49,10 @@ import editorial_policy_v80 as policy80
 import edit_ranges_v80 as ranges80
 import caption_calibration_v80 as calibration80
 V80_PROMPT = V79_PROMPT.replace('Current renderer accepts 8–90 seconds; aim for at least 20 seconds of genuinely worthwhile content where supported. The final 20–100 second range and internal cuts are a subsequent implementation phase. Do not invent timestamps or claim internal edits.', 'Completed cuts must be 20–100 seconds; optional internal skips are separately validated. Do not invent timestamps.') + policy80.REFINEMENT
+V84_CUT_RULE = """
+Continuity is the default. Leave internal_skips empty. Never remove silent reactions, stillness, comedic pauses, suspense, setup, action or entertaining aftermath. Sampled frames and captions cannot prove a seamless transition with sufficient confidence; do not automatically cut internal material in this release. Preserve the complete event within 20–100 seconds; no arbitrary extension or padding.
+"""
+V84_PROMPT=V80_PROMPT+V84_CUT_RULE
 PROMPT_HISTORY = (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,V74_PROMPT,V77_PROMPT,V78_PROMPT,V79_PROMPT,V80_PROMPT)
 
 
@@ -61,7 +65,7 @@ def boundary_review(value,a,p,b):
     if not all(text(value.get(k),500) for k in keys) or value.get('uncertainty') not in ('none','opening','ending','both'):raise ValueError('Invalid boundary rationale')
     return dict(essential_start=es,reaction_end=reaction,uncertainty=value['uncertainty'],**{k:value[k] for k in keys})
 
-def decode(raw,m,e,*,v79=False,v80=False):
+def decode(raw,m,e,*,v79=False,v80=False,v84=False):
     try:r=json.loads(raw)
     except ValueError:raise cloud.CloudError('Invalid JSON. No retry or saved decision.') from None
     if isinstance(r,dict) and set(r)=={'decisions'} and isinstance(r['decisions'],list):
@@ -72,7 +76,7 @@ def decode(raw,m,e,*,v79=False,v80=False):
                 d['caption_pool']=dict(schema=1,clip_id=d.get('clip_id'),event_anchor=d.get('event_anchor'),editorial_review='proposed',**cp)
         r=dict(schema=1,video_id=m['video_id'],plan_sha256=m['plan_sha256'],section=e['name'],decisions=r['decisions'])
     if (v79 or v80) and isinstance(r,dict):
-        r['editorial_policy']='v80' if v80 else 'v79'
+        r['editorial_policy']='v84' if v84 else 'v80' if v80 else 'v79'
     return r
 
 def load(p):return json.loads(Path(p).read_text('utf-8-sig'))
@@ -101,7 +105,7 @@ def validate(manifest,evidence,response):
         seen.add(cid)
         if out!='propose':rejects.append(dict(clip_id=cid,reason=d['reason'],outcome=out));continue
         a,h,p,b=(d.get(k) for k in ('start','hook','payoff','end'))
-        if not all(map(valid_time,(a,h,p,b))) or not evidence['source_start']<=a<=h<=p<=b<=evidence['source_end'] or not 8<=b-a<=(100 if response.get('editorial_policy')=='v80' else 90):raise ValueError('Invalid edit bounds')
+        if not all(map(valid_time,(a,h,p,b))) or not evidence['source_start']<=a<=h<=p<=b<=evidence['source_end'] or not 8<=b-a<=(100 if response.get('editorial_policy') in ('v80','v84') else 90):raise ValueError('Invalid edit bounds')
         item=items[cid]
         if 'start' in item and 'end' in item and not max(a,item['start'])<min(b,item['end']):raise ValueError('Edit outside candidate interval')
         if not text(d.get('title'),160) or not text(d.get('event_anchor')):raise ValueError('Missing editorial anchor')
@@ -109,16 +113,16 @@ def validate(manifest,evidence,response):
         if not isinstance(refs,list) or not refs or any(type(i) is not int or i not in frames or not a-2<=frames[i]<=b+2 for i in refs):raise ValueError('Invalid frame references')
         cp=d.get('caption_pool')
         if not isinstance(cp,dict) or cp.get('clip_id')!=cid or cp.get('event_anchor')!=d['event_anchor']:raise ValueError('Caption pool mismatch')
-        fresh=response.get('editorial_policy')=='v80'
+        fresh=response.get('editorial_policy') in ('v80','v84')
         checked=captions.validate(cp,v79=response.get('editorial_policy')=='v79',v80=fresh)
         if fresh:
-            skips=ranges80.model_skips(d,frames)
+            skips=[] if response.get('editorial_policy')=='v84' else ranges80.model_skips(d,frames)
             if not 20<=b-a-sum(x['end']-x['start'] for x in skips)<=100:
                 rejects.append(dict(clip_id=cid,reason='Completed edit does not meet the 20–100 second contract without padding.',outcome='insufficient_evidence'));continue
         cuts.append(dict(clip_id=cid,start=a,end=b,title=d['title'],event_anchor=d['event_anchor'],moment_rating='approved',moment_rating_source='model_proposal_not_user_rating',edit_approval='pending',caption_approval='pending',captions=checked['captions'],caption_pool_sha256=checked['pool_sha256'],hook=h,payoff=p,frame_refs=refs))
         if fresh:
-            cuts[-1].update(editorial_version='v80',internal_skips=skips)
-        if response.get('editorial_policy') in ('v79','v80'):
+            cuts[-1].update(editorial_version=response['editorial_policy'],internal_skips=skips)
+        if response.get('editorial_policy') in ('v79','v80','v84'):
             cuts[-1]['headline_audit']=dict(emoji_options=captions.emoji_count(checked['captions']),flags=checked['flags'],user_approved=False)
         if 'boundary_review' in d:cuts[-1]['boundary_review']=boundary_review(d['boundary_review'],a,p,b)
         hint=framing_hint(d.get('framing'),frames,a,b)
@@ -165,7 +169,7 @@ def evidence_fingerprint(root,e):
 
 def prompt_history(root,*,create=False):
     suffix=calibration80.suffix(root,create=create)
-    return PROMPT_HISTORY+(V80_PROMPT+suffix,) if suffix else PROMPT_HISTORY
+    return PROMPT_HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,)
 
 def has_pending(root,model,request):
     if not request.recoverable:return False
@@ -206,7 +210,7 @@ def review(root,session,model,max_requests,request=cloud.respond):
         if made>=max_requests:break
         if hasattr(request,'recoverable') and request.recoverable and not pending:continue
         def commit(raw):
-            response=decode(raw,m,e,v79=prompt==V79_PROMPT,v80=prompt.startswith(V80_PROMPT));cuts,_=validate(m,e,response)
+            response=decode(raw,m,e,v79=prompt==V79_PROMPT,v80=prompt.startswith(V80_PROMPT),v84=prompt.startswith(V84_PROMPT));cuts,_=validate(m,e,response)
             if prompt in (V77_PROMPT,V78_PROMPT,V79_PROMPT) or prompt.startswith(V80_PROMPT):
                 headline_advisories(cuts)
             value=dict(model=model,provider='ChatGPT plan',fingerprint=fp,response=response)
@@ -232,6 +236,10 @@ def finish(root,allow_partial=False):
         raise ValueError('Review not complete')
     if len({d['clip_id'] for d in cuts+rejected})!=len(cuts+rejected):raise ValueError('Duplicate decisions across sections')
     path=root/'Proposed_Edits.json'
+    # Fresh V8.4 decisions only; legacy receipts/documents remain unchanged.
+    if any(c.get('editorial_version')=='v84' for c in cuts):
+        from release_safety_v84 import exact_duplicates
+        cuts,duplicates=exact_duplicates(cuts);rejected+=duplicates
     doc=dict(schema=1,video_id=m['video_id'],plan_sha256=m['plan_sha256'],cuts=cuts,rejected=rejected,provenance='cloud editorial proposals from sampled frames and transcript; no user approval')
     if path.exists() and load(path)!=doc:raise ValueError('Existing final decisions differ')
     if not path.exists():cloud.atomic_json(path,doc)

@@ -116,9 +116,11 @@ def valid_choice(c,data,context=None):
             choice['crop_focus']={k:hint[k] for k in ('x','y')}
     if style=='v3' or 'skips' in data:
         if style!='v3' and data.get('skips'):raise ValueError('Internal cuts require V3 presentation')
-        choice['skips']=ranges80.valid_ms(data.get('skips',[]),a,b,minimum=20000 if c.get('editorial_version')=='v80' and status=='approved' else 1000)
-    if c.get('editorial_version')=='v80' and status=='approved' and b-a-sum(r['end_ms']-r['start_ms'] for r in choice.get('skips',[]))<20000:raise ValueError('Approved V8 cut must be at least 20 seconds')
+        choice['skips']=ranges80.valid_ms(data.get('skips',[]),a,b,minimum=20000 if c.get('editorial_version') in ('v80','v84') and status=='approved' else 1000)
+    if c.get('editorial_version') in ('v80','v84') and status=='approved' and b-a-sum(r['end_ms']-r['start_ms'] for r in choice.get('skips',[]))<20000:raise ValueError('Approved V8 cut must be at least 20 seconds')
     if any(k in data for k in ('subtitles','subtitle_offset','subtitle_size')):choice.update(subtitles=track,subtitle_offset=offset,subtitle_size=subsize)
+    if style=='v3' and (data.get('subtitle_correction')=='v84' or c.get('editorial_version')=='v84'):
+        choice['subtitle_correction']='v84'
     if placement=='auto' and 'resolved_placement' in data:
         if data['resolved_placement'] not in ('top','bottom') or track!='off' and data['resolved_placement']!='top':raise ValueError('Invalid resolved caption position')
         choice['resolved_placement']=data['resolved_placement']
@@ -132,6 +134,11 @@ def subtitle_data(folder,c,choice):
         data=subtitles.load(folder/'previews/manifest.json',c['clip_id'],choice.get('subtitles','off'),choice.get('subtitle_offset',0),interval=(choice['start_ms']/1000,choice['end_ms']/1000))
     except (OSError,KeyError,TypeError) as exc:raise ValueError('No verified timed subtitle evidence for this cut; select another track or turn subtitles off') from exc
     if choice.get('style')=='v3':
+        if data and choice.get('subtitle_correction')=='v84':
+            from release_safety_v84 import correction
+            try:other=subtitles.load(folder/'previews/manifest.json',c['clip_id'],'alternative' if data['track']=='primary' else 'primary',choice.get('subtitle_offset',0),interval=(choice['start_ms']/1000,choice['end_ms']/1000))
+            except (ValueError,OSError,KeyError,TypeError):other=None
+            data=correction(data,other)
         data=ranges80.remap(v3.subtitle_groups(data),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
     if choice.get('subtitle_key') and (not data or subtitles.key(data,choice.get('subtitle_size',54))!=choice['subtitle_key']):raise ValueError('Subtitle evidence changed; save the review again')
     return data

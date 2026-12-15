@@ -155,3 +155,12 @@
 !/export_progress_v81.py
 !/export_workflow_v81.py
 !/test_v81.py
+
+!/caption_regeneration_v84.py
+!/release_safety_v84.py
+!/bulk_recovery_v84.py
+!/test_v84.py
+!/download_exports_v83.py
+!/test_v82.py
+!/test_v83.py
+!/test_browser_v83.py

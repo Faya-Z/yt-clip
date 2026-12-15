@@ -1,6 +1,6 @@
 """Local, verified delivery of finished MP4s. Job archives remain authoritative."""
 from pathlib import Path
-import os, re, shutil, tempfile, subprocess
+import os, re, shutil, tempfile, subprocess, unicodedata
 import review_v73 as review
 
 NAME = re.compile(r'[A-Za-z0-9_-]{11}(?:-[A-Za-z0-9_-]{1,40})?_page_[0-9]{3,4}_c[0-9]{3,6}_(?:720|1080)p_([a-f0-9]{12})\.mp4\Z')
@@ -45,28 +45,60 @@ def set_folder(root, value):
     review.cloud.atomic_json(preference_file(root),dict(schema=1,folder=str(p) if value else None))
     return str(p)
 
+def short_stem(title):
+    # Event description, not a sensational headline. No emoji or internal IDs.
+    text=unicodedata.normalize('NFKD',str(title)).encode('ascii','ignore').decode().lower()
+    text=re.sub(r"\bspider[- ]man\b","spiderman",text)
+    text=re.sub(r"\bspeed['’]s\b","speed",text)
+    text=re.sub(r"['’]",'',text)
+    words=re.findall(r'[a-z0-9]+',text)
+    words=[w for w in words if w not in {'a','an','the','and','with','of','at','on','in','to','for','fuck','fucking','shit','bitch','cunt','asshole'}]
+    stem='_'.join(words[:6])[:75].rstrip('_') or 'streamcut_clip'
+    if stem.upper() in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]}:stem='clip_'+stem
+    return stem
+
+def event_stem(source):
+    match=re.search(r'_(page_[0-9]{3,4})_(c[0-9]{3,6})_(?:720|1080)p_',source.name)
+    try:
+        _,_,clip=review.lookup(source.parent.parent,*match.groups())
+        return short_stem(clip.get('title') or 'streamcut_clip')
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):return 'streamcut_clip'
+
+def check_copy(path,digest,size):
+    # Reopen after all write handles have closed; no second encode.
+    if path.is_symlink() or not path.is_file() or path.stat().st_size!=size or review.batch.sha(path)!=digest:
+        raise ValueError('Delivered copy failed verification.')
+    return path
+
 def save(root, source, digest, *, destination=None):
     source = Path(source)
     if not NAME.fullmatch(source.name) or not digest.startswith(NAME.fullmatch(source.name)[1]): raise ValueError('Invalid archived export name.')
     if source.is_symlink() or not source.is_file() or review.batch.sha(source)!=digest: raise ValueError('Archived export failed verification.')
     out = Path(destination) if destination is not None else folder(root)
     out.mkdir(parents=True,exist_ok=True)
-    # Existing identical bytes are reused; unrelated or edited files are never overwritten.
+    size=source.stat().st_size
+    # Preserve any identical previous-version Downloads copy instead of duplicating it.
+    legacy=out/source.name
+    if legacy.is_file() and not legacy.is_symlink() and review.batch.sha(legacy)==digest:return check_copy(legacy,digest,size)
+    stem=event_stem(source)
     for n in range(1000):
-        target = out / (source.name if n==0 else f'{source.stem} ({n+1}).mp4')
+        target=out/(stem+('' if n==0 else f'_{n+1}')+'.mp4')
         if target.exists() or target.is_symlink():
-            if not target.is_symlink() and target.is_file() and review.batch.sha(target)==digest: return target
+            if not target.is_symlink() and target.is_file() and review.batch.sha(target)==digest:return check_copy(target,digest,size)
             continue
-        fd,tmp=tempfile.mkstemp(prefix='.streamcut-',suffix='.tmp',dir=out);os.close(fd)
+        fd,tmp=tempfile.mkstemp(prefix='.streamcut-',suffix='.tmp',dir=out)
         try:
-            shutil.copyfile(source,tmp)
-            if review.batch.sha(Path(tmp))!=digest: raise ValueError('Downloaded copy failed verification.')
+            with os.fdopen(fd,'wb') as f,source.open('rb') as inp:
+                shutil.copyfileobj(inp,f,1024*1024);f.flush();os.fsync(f.fileno())
+            check_copy(Path(tmp),digest,size)
             try:
-                if os.name=='nt': os.rename(tmp,target)
-                else: os.link(tmp,target)
-            except FileExistsError: continue
-            return target
-        finally: Path(tmp).unlink(missing_ok=True)
+                if os.name=='nt':review.cloud.retry_file_lock(os.rename,tmp,target)
+                else:os.link(tmp,target)
+            except FileExistsError:continue
+            return review.cloud.retry_file_lock(check_copy,target,digest,size)
+        finally:
+            try:review.cloud.retry_file_lock(Path(tmp).unlink,missing_ok=True)
+            except OSError:pass
     raise ValueError('Too many files with the same export name.')
 
 def archived(job, name):

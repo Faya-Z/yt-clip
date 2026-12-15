@@ -14,6 +14,9 @@ import review_hd as hd
 import feedback_v80 as feedback
 import export_workflow_v81 as workflow
 import download_exports_v83 as delivery
+import caption_regeneration_v84 as regen
+import release_safety_v84 as release_safety
+import bulk_recovery_v84 as bulk_recovery
 import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
@@ -66,7 +69,7 @@ class Controller:
     def __init__(self,root=ROOT,account=None):
         self.root=Path(root).resolve();self.jobs=self.root/'Jobs';self.imports=self.root/'Web_Imports'
         self.lock=threading.RLock();self.run=None;self.lines=collections.deque(maxlen=300);self.serial=0;self.worker=None;self.upload_lock=threading.Lock();self.shutdown=None
-        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice=""
+        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set()
     def account_status(self):
         with self.lock:
             status=self.account.status()
@@ -209,6 +212,38 @@ class Controller:
                     if action=='save':return human.save(job,page,cid,data)
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
+    def regenerate_captions(self,jid,page,cid,data):
+        job=self.path(jid)
+        if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm one caption-only ChatGPT request.')
+        with self.lock:
+            if self.auth_action or self.run and self.run['running']:raise UserError('Wait for the current operation.')
+            if self.account_status()['status']!='connected':raise UserError('Connect ChatGPT first.')
+            state=self.saved(jid,details=False);cap=state['summary'].get('requests',{}).get('job_attempt_cap')
+            if not runner.valid_int(cap,1,500):raise UserError('Saved job has no verified request limit.')
+            model=state['settings'].get('model')
+            if not model:raise UserError('Saved job model unavailable.')
+            human.lookup(job,page,cid,verify=True)
+            self.regeneration_done.clear()
+            self.run=dict(job_id=jid,kind='caption',running=True,started=int(time.time()),requests=1,total=cap,seconds=0,model=model,phase='caption_regeneration',pause_requested=False,exit_code=None)
+            self.log('Regenerating five headlines · one explicit request. Original captions retained.\n')
+        code=1
+        try:
+            with runner.locked(job):
+                budget=runner.RequestBudget(job/'requests',1,cap)
+                if not budget.remaining:raise UserError('Saved job request cap reached; no request sent.')
+                if budget.recoverable:raise UserError('Recover interrupted analysis first.')
+                with runner.cloud_session(saved=True) as session:
+                    chosen=runner.model_for(session,model)
+                    rows=regen.regenerate(job,page,cid,session,chosen,budget)
+                code=0
+                return {'captions':rows}
+        except (OSError,ValueError,KeyError,TypeError,runner.Pause,runner.cloud.CloudError) as exc:
+            raise UserError(str(exc)[:300] if isinstance(exc,(ValueError,runner.Pause,runner.cloud.CloudError)) else 'Regeneration failed; original captions retained.') from None
+        finally:
+            with self.lock:
+                self.run.update(running=False,ended=int(time.time()),exit_code=code,phase='complete' if code==0 else 'failed')
+                self.log('Caption request finished.\n' if code==0 else 'Caption request stopped; original alternatives retained.\n');self.regeneration_done.set()
+
     def approve_export(self,jid,page,cid,data):
         job=self.path(jid)
         if not isinstance(data,dict) or not isinstance(data.get('review'),dict):raise UserError('Invalid approval')
@@ -225,7 +260,7 @@ class Controller:
                         file=workflow.save_copy(job,page,cid,1080,*found)
                         downloaded,warning=self.deliver(file,found[1]['sha256'])
                         if data.get('consent') is True:workflow.set_authorized(self.root,True)
-                        self.lines.clear();self.run=dict(job_id=jid,kind='export',running=False,pause_requested=False,exit_code=0,started=int(time.time()),ended=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=1080,phase='complete',progress={'phase':'complete','percent':100},output=str(file.relative_to(job)),output_bytes=file.stat().st_size,reused=True,download_path=downloaded,delivery_warning=warning)
+                        self.lines.clear();self.run=dict(job_id=jid,kind='export',running=False,pause_requested=False,exit_code=1 if warning else 0,started=int(time.time()),ended=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=1080,phase='delivery_pending' if warning else 'complete',progress={'phase':'delivery_pending'} if warning else {'phase':'complete','percent':100},output=str(file.relative_to(job)),output_bytes=file.stat().st_size,reused=True,download_path=downloaded,delivery_warning=warning)
                         self.log('Existing verified export reused · no download or render.\n')
                         if warning:self.log(warning+'\n')
                         return dict(self.run)
@@ -244,7 +279,7 @@ class Controller:
             for path in archive.glob('*.mp4'):
                 if not delivery.NAME.fullmatch(path.name) or not path.name.startswith(job.name+'_page_') or path.is_symlink():continue
                 try:
-                    st=path.stat();rows.append(dict(job_id=job.name,name=path.name,bytes=st.st_size,updated=int(st.st_mtime)))
+                    st=path.stat();rows.append(dict(job_id=job.name,name=path.name,display_name=delivery.event_stem(path)+'.mp4',bytes=st.st_size,updated=int(st.st_mtime)))
                 except OSError:continue
         rows.sort(key=lambda r:r['updated'],reverse=True)
         return dict(folder=str(delivery.folder(self.root)),items=rows[:500],total=len(rows))
@@ -277,12 +312,24 @@ class Controller:
                 for page,cid in pairs:hd.approved(job,page,cid,1080,workflow.CAP)
             if data.get('consent') is True:workflow.set_authorized(self.root,True)
             return self.start_local_export(jid,*pairs[0],dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True),batch=pairs)
+    def resume_bulk(self,jid):
+        job=self.path(jid)
+        with self.lock:
+            if self.auth_action or self.run and self.run['running']:raise UserError('Wait for the current operation.')
+            if not workflow.authorized(self.root):raise UserError('Authorise selected HD retrieval before resuming.')
+            with runner.locked(job):
+                doc=bulk_recovery.load(job)
+                if not doc:raise UserError('No unfinished export queue.')
+                pairs=bulk_recovery.remaining(job,doc)
+                if not pairs:raise UserError('All selected exports are already complete.')
+                if doc.get('destination')!=str(delivery.folder(self.root)):raise UserError('Download folder changed; select clips again to use the new folder.')
+            return self.start_local_export(jid,*pairs[0],dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True),batch=pairs,resume_queue=doc)
     def cancel_export(self):
         with self.lock:
             if not self.run or not self.run['running'] or self.run.get('kind')!='export' or not self.run.get('clip_id'):raise UserError('No active reviewed export.')
             if self.run.get('phase') not in ('rendering','verifying'):raise UserError('Cancellation is available during rendering or verification; source retrieval must finish safely.')
             self.export_cancel.set();return {'cancel_requested':True}
-    def start_local_export(self,jid,page,cid,options=None,*,batch=None):
+    def start_local_export(self,jid,page,cid,options=None,*,batch=None,resume_queue=None):
         job=self.path(jid)
         with self.lock:
             if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
@@ -300,7 +347,13 @@ class Controller:
             self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=res,phase='starting',progress={})
             pairs=batch or [(page,cid)]
             destination=delivery.folder(self.root) if options.get('auto_save') is True and res!=360 else None
-            if batch:self.run.update(bulk_total=len(pairs),bulk_index=0,bulk_results=[])
+            queue=resume_queue
+            if batch:
+                try:
+                    queue=queue or bulk_recovery.new(job,pairs,destination)
+                except (ValueError,OSError):
+                    self.run=None;raise
+                self.run.update(bulk_total=len(pairs),bulk_index=0,bulk_results=[])
             self.export_cancel=threading.Event()
             self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
             # Exports do not accept pause, but server close uses this marker.
@@ -331,20 +384,25 @@ class Controller:
                                     downloaded,warning=self.deliver(file,found[1]['sha256'],destination)
                                     with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size,download_path=downloaded,delivery_warning=warning)
                                     if warning:self.log(warning+'\n')
-                                report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n')
+                                delivery_pending=bool(self.run.get('delivery_warning'))
+                                if delivery_pending:
+                                    report(dict(phase='delivery_pending'));self.log('Verified job copy retained; download delivery pending. Retry without rendering.\n')
+                                else:
+                                    report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n')
                                 if batch:
-                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete',output=self.run.get('output'),download_path=self.run.get('download_path'),delivery_warning=self.run.get('delivery_warning'))]
+                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete' if not delivery_pending else 'delivery_pending',output=self.run.get('output'),download_path=self.run.get('download_path'),delivery_warning=self.run.get('delivery_warning'))]
+                                    bulk_recovery.mark(job,queue,pg,clip,self.run['bulk_results'][-1])
                             except export_progress.Cancelled:raise
                             except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
                                 if not batch:raise
                                 detail=re.sub(r'https?://[^\s]+','[URL omitted]',str(exc)[:250] if isinstance(exc,ValueError) else type(exc).__name__)
                                 with self.lock:
                                     self.run['error']=detail;self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='failed',error=detail)]
-                                report(dict(phase='failed'));self.log('Selected clip export failed: '+detail+'\n')
+                                bulk_recovery.mark(job,queue,pg,clip,self.run['bulk_results'][-1]);report(dict(phase='failed'));self.log('Selected clip export failed: '+detail+'\n')
                     if batch:
-                        failed=sum(x['status']=='failed' for x in self.run['bulk_results'])
-                        self.log(f'Batch finished · {len(pairs)-failed}/{len(pairs)} exported.\n');code=1 if failed else 0
-                    else:code=0
+                        delivered=sum(x['status']=='complete' for x in self.run['bulk_results'])
+                        self.log(f'Batch finished · {delivered}/{len(pairs)} saved to folder.\n');code=0 if delivered==len(pairs) else 1
+                    else:code=1 if self.run.get('delivery_warning') else 0
                 except export_progress.Cancelled:
                     report(dict(phase='cancelled'));self.log('Export cancelled. Saved approval and reusable source retained.\n')
                 except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,runner.Pause) as exc:
@@ -384,15 +442,16 @@ class Controller:
     def pause(self):
         with self.lock:
             if not self.run or not self.run['running']:raise UserError('No active job.')
-            if self.run.get('kind')=='export':raise UserError('An individual export must finish its current bounded operation.')
+            if self.run.get('kind') in ('export','caption'):raise UserError('An individual export must finish its current bounded operation.')
             self.pause_path.touch();self.run['pause_requested']=True
             return dict(self.run)
     def close(self):
         # A closed browser tab does not stop the backend. On server exit, request a safe pause.
         with self.lock:
-            if self.run and self.run['running']:self.pause_path.touch()
+            if self.run and self.run['running'] and self.run.get('kind')!='caption':self.pause_path.touch()
             worker=self.worker
         if worker and worker.is_alive():worker.join()
+        self.regeneration_done.wait()
         if self.auth_thread and self.auth_thread.is_alive():self.auth_thread.join()
     def saved(self,jid,*,details=True):
         p=self.path(jid)
@@ -415,7 +474,10 @@ class Controller:
                 if not file.is_relative_to(p) or not file.is_file():continue
                 row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
                 if details and human.SHA.fullmatch(c.get('sha256','')):
-                    row.update(human.state(mf.parent.parent,c));row['internal_skips']=c.get('internal_skips',[]);row['editorial_version']=c.get('editorial_version');row['feedback']=feedback.load(mf.parent.parent,c);row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
+                    row.update(human.state(mf.parent.parent,c));
+                    try:row['regenerated_captions']=regen.load(mf.parent.parent,c)
+                    except (OSError,ValueError,KeyError,TypeError):row['regenerated_captions']=[]
+                    row['internal_skips']=c.get('internal_skips',[]);row['editorial_version']=c.get('editorial_version');row['feedback']=feedback.load(mf.parent.parent,c);row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
                     if row['context']:row['context']['url']=f'/context/{jid}/{pg}/{filename}'
                     if row['local_export']:row['local_export']['url']=f'/review-export/{jid}/{pg}/{filename}'
                     row['approved_hd']=[]
@@ -425,7 +487,10 @@ class Controller:
                             result=hd.available(p,pg,filename[:-4],res,verify=False)
                             if result:row['approved_hd'].append(dict(resolution=res,sha256=result[1]['sha256'],url=f'/approved-hd/{jid}/{pg}/{filename}/{res}'))
                 manifests.append(row)
-        return dict(id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+        try:
+            queue=bulk_recovery.load(p);unfinished=sum(x['status']!='complete' for x in queue['items']) if queue else 0
+        except (ValueError,OSError,KeyError,TypeError):unfinished=0
+        return dict(unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
     def storage_status(self):
         return storage.inventory(self.jobs,self.imports,self.root)
     def evict_cache(self,jid,data):
@@ -542,10 +607,17 @@ def create_app(controller,host,token):
         except (ValueError,OSError,TypeError):raise UserError('Invalid export preference') from None
     @app.post('/api/export-cancel')
     def cancel_export():return controller.cancel_export()
+    @app.post('/api/jobs/{jid}/resume-bulk')
+    def resume_bulk(jid:str):
+        try:return controller.resume_bulk(jid)
+        except (ValueError,OSError,KeyError,TypeError,runner.Pause) as exc:raise UserError(str(exc)[:300] if isinstance(exc,ValueError) else 'Could not resume export queue.') from None
     @app.post('/api/jobs/{jid}/bulk-export')
     def bulk_export(jid:str,data:dict):
         try:return controller.bulk_export(jid,data)
         except (ValueError,OSError,KeyError,TypeError,runner.Pause) as exc:raise UserError(str(exc)[:300] if isinstance(exc,ValueError) else 'Could not start selected exports.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/regenerate-captions')
+    def regenerate_captions(jid:str,page:str,cid:str,data:dict):
+        return controller.regenerate_captions(jid,page,cid,data)
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/approve-export')
     def approve_export(jid:str,page:str,cid:str,data:dict):
         try:return controller.approve_export(jid,page,cid,data)
@@ -666,6 +738,15 @@ def main():
     with runner.locked(ROOT/'Web_Runtime'):
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
             sock.bind(('127.0.0.1',a.port));sock.listen(128);host=f'127.0.0.1:{sock.getsockname()[1]}'
+            # Runtime lock held; acquire each job lock before touching stale temps.
+            if controller.jobs.is_dir():
+                for job in controller.jobs.iterdir():
+                    if not JOB_ID.fullmatch(job.name) or not storage.safe_dir(job,controller.jobs):continue
+                    try:
+                        with runner.locked(job):
+                            removed=release_safety.cleanup_job(job)
+                            if removed:controller.log(f'Cleaned {len(removed)} abandoned temporary files in {job.name}.')
+                    except (runner.Pause,OSError):continue
             controller.auto_check(initial=True)
             app=create_app(controller,host,secrets.token_urlsafe(32));config=uvicorn.Config(app,host='127.0.0.1',port=sock.getsockname()[1],access_log=False,log_level='warning',proxy_headers=False,workers=1);server=uvicorn.Server(config);controller.shutdown=lambda:setattr(server,'should_exit',True)
             print('StreamCut local web app: http://'+host,flush=True);print('Keep this window open. Browser tabs can be closed; stop from the dashboard when idle.',flush=True)
