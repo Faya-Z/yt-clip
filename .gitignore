@@ -115,3 +115,5 @@
 !/test_release_v70.py
 !/test_resume_v70.py
 !/test_update_recovery.py
+!/adaptive_planner.py
+!/test_adaptive_planner.py

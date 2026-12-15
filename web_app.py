@@ -128,6 +128,8 @@ class Controller:
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
         requests,total,seconds=(data.get(k) for k in ('requests','total','seconds'))
         if not all((runner.valid_int(requests,1,100),runner.valid_int(total,1,500),runner.valid_int(seconds,60,3600))):raise UserError('Check request and footage limits.')
+        additional=data.get('adaptive_seconds',0)
+        if type(additional) is not int or (additional!=0 and not runner.valid_int(additional,60,3600)):raise UserError('Additional footage ceiling must be 0 or 60–3600 seconds.')
         model=data.get('model','')
         if not isinstance(model,str) or len(model)>120 or not re.fullmatch(r'[A-Za-z0-9_.:-]*',model):raise UserError('Invalid model override.')
         with self.lock:
@@ -141,7 +143,12 @@ class Controller:
                 source,vid=self.resolve_source(data.get('source'));jid=vid;dest=self.path(jid)
             settings=small_json(dest/'settings.json',{}) or {}
             status=small_json(dest/'status.json',{}) or {}
-            if status.get('status') in COMPLETE:raise UserError('This job already has completed results. Open its review instead.')
+            if status.get('status') in COMPLETE:
+                if not additional or status.get('status')!='previews_ready_with_deferred_leads' or status.get('adaptive_complete') is True:raise UserError('This job already has completed results. Open its review instead.')
+                if not (dest/'media_pages.json').is_file() or not status.get('deferred_events'):raise UserError('No saved deferred candidate plan to continue.')
+            saved_limit=small_json(dest/'adaptive_limit.json',{}) or {}
+            if saved_limit and not additional:raise UserError('Resume with an explicit additional footage ceiling.')
+            if additional and additional<status.get('adaptive_seconds_committed',0):raise UserError('The additional ceiling is below already committed footage.')
             if settings:
                 if settings.get('max_seconds')!=seconds:raise UserError('Resume using the saved footage limit.')
                 if settings.get('local_sha256') is not None:raise UserError('This earlier local-recording job must be resumed with the original CLI.')
@@ -150,6 +157,7 @@ class Controller:
             if self.auth_action or self.account_status()['status']!='connected':raise UserError('Connect ChatGPT in the account panel before starting analysis.')
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
             args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
+            if additional:args+=['--adaptive-seconds',str(additional)]
             if model:args+=['--model',model]
             if jid!=vid:args+=['--name',jid[12:]]
             self.lines.clear();self.run=dict(job_id=jid,running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=requests,total=total,seconds=seconds,model=model)
@@ -262,7 +270,7 @@ class Controller:
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
                 d=self.saved(p.name,details=False)
-                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime)})
+                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0)})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
         return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None)
