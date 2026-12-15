@@ -106,3 +106,12 @@
 !/web/index.html
 !/web/style.css
 !/web_app.py
+!/candidate_rank.py
+!/discovery_v68.py
+!/discovery_v69.py
+!/test_discovery_v68.py
+!/test_discovery_v69.py
+!/test_file_lock.py
+!/test_release_v70.py
+!/test_resume_v70.py
+!/test_update_recovery.py

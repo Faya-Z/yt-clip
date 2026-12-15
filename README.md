@@ -1,4 +1,24 @@
-# StreamCut V6.6 — timed subtitles, trimming and recovery
+# StreamCut V7.1 — end-to-end acceptance release
+
+Launch with `Start_StreamCut.bat` in the existing installation. The dedicated `streamcut-web` branch is updated automatically, with tracked local source changes backed up in a local-only Git stash. Do not rerun the source-seed setup on an existing installation.
+
+## Current workflow
+
+- Reuse the saved discovery queue and all validated editorial decisions. Incomplete discovery responses retain individually valid blocks; only missing or invalid blocks need another review. Compatible older pending receipts can be recovered without a new AI request.
+- Once discovery is complete, make one text-only global ranking request for multiple candidate hypotheses before planning footage. Ranking is not proof of clip quality. The footage cap includes context padding; deferred hypotheses are not final rejections.
+- Download only selected authorized source ranges. Stop on media refusal or incomplete collection; never silently switch transport or retry provider access failures.
+- Refine cuts using sampled source frames and timed caption evidence; require five distinct captions from a larger pool. Validate the actual cut bounds, evidence and caption options before rendering.
+- Retain request receipts before final journal updates; local file-sharing retries do not repeat provider requests. Never increase request caps automatically.
+- The Workspace shows V7.1, live discovery progress and request counts. Activity shows selection totals, planned footage seconds, and validated editing section counts; use Copy activity log to share diagnostics. Local status may pause safely between stages.
+
+## Acceptance evidence and remaining limits
+
+The V7.0 combined offline regression suite ran 121 tests (119 passed, 2 skipped: native Windows DPAPI and desktop display). A separate end-to-end test used real Shenzhen evidence and saved footage with simulated editorial decisions, rendered six reference previews with audio and five captions each, and verified reopening without duplicate AI or media calls. The fixture deliberately uses a 540-second footage cap, not the 240-second live job cap. V7.1 adds two migration cases reproducing a 33/34-batch job with 14 recorded requests: recovery with a compatible V6.8 receipt, and a missing receipt requiring a final seven-block review. Both respect the explicit budget and retain all previously validated batches. These are offline software tests, not independently generated editorial results or proof of live Windows reliability.
+
+Default settings remain conservative (1 request/run, 16/job, 240 footage seconds, GPT-6.3 Astra automatic selection, chat off). For the existing Shenzhen job only, an explicitly approved 8-request run and 24-request lifetime cap allow a bounded end-to-end acceptance attempt. Retain its saved model and 240-second footage limit. There is no guarantee of completing within that budget, and no automatic paid fallback. Check the available ChatGPT allowance before starting. The user may pause at any safe checkpoint. Live ranking, footage retrieval, editorial quality and real allowance consumption still require the acceptance run.
+
+## Earlier V6.6 editing documentation
+
 
 Install over V6.5 after stopping the local server. Keep `.venv`, `Jobs`, `Web_Imports`, existing media caches and the encrypted account grant. Launch `Start_StreamCut.bat`. Authentication code and cloud editorial prompts are unchanged. No cloud generation is needed for these editing tools.
 

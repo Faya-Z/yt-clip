@@ -318,7 +318,8 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
         else:
             if len(ledger['events'])>1 and not budget.remaining and not budget.recoverable and not (root/'candidate_ranking.json').exists():raise Pause('Discovery complete. Request cap reached before global candidate ranking.')
             order=rank.order(root,m,ledger,session,model,budget);pages=plan_pages(m,ledger,max_seconds,local is not None,order)
-        bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
+        bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),selected_events=len(pages['chosen']),planned_footage_seconds=pages['conservative_seconds'],deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
+        emit(f'Footage plan: {len(pages["chosen"])} selected hypotheses, {len(pages["deferred"])} deferred, {len(pages["duplicates"])} duplicates; {pages["conservative_seconds"]:.1f}/{max_seconds} seconds including context.')
         if not pages['pages']:
             summary['status']='media_budget_deferred' if pages['deferred'] else 'no_media_candidates';return summary
         signals=next(iter(sorted((job/'review'/'sources').glob('StreamCut_Signals_*.zip'))),None)
@@ -331,11 +332,17 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
             if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
             emit(f'Media and editing {i}/{len(pages["pages"])}')
             emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
-            while edit.finish(evidence,allow_partial=True)['status']!='proposed' or edit.has_pending(evidence,model,budget):
+            editing=edit.finish(evidence,allow_partial=True)
+            emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
+            while editing['status']!='proposed' or edit.has_pending(evidence,model,budget):
                 if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
-                edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+                before=(editing['reviewed_sections'],budget.used,budget.recoverable)
+                editing=edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+                emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
+                if before==(editing['reviewed_sections'],budget.used,budget.recoverable):raise Pause('Editing made no progress. Check saved response and request budget.')
             if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
             emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
+        if budget.recoverable:raise Pause('A saved response remains unmatched. Previews retained; inspect pending receipt before completing the job.')
         summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
     except EditorialRejected as exc:
         summary.update(status='paused',reason=str(exc));return summary
