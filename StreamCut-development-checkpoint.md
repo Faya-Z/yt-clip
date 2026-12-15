@@ -14,3 +14,6 @@ Full offline suite: 184 tests run, 165 passed, 19 skipped, 0 failures. Focused t
 
 ## Next
 Install V8.5, run GTA evidence-only recovery from the application root while idle. Check actual usable frame count before fresh AI analysis. If recovered ZIP is usable, import its path; creates separate 91c96JtcIFg-visual-retry job. Rate original five captions and clip selection; preserve successful IRL behavior. Investigate visual recovery diagnostics if still zero; do not repeat costly analysis until fixed. Fresh gaming/IRL editorial validation, missed moments, native Windows rejection and automatic configuration, release candidate/V9.0 remain. Keep development targeted. No resource optimization cycle.
+
+## V8.5.1 — storyboard geometry hotfix
+Live retry diagnostics for replay 91c96JtcIFg confirmed advertised widths of 159/79 px versus actual 800 px sheets with 5/10 columns. The validator now recovers exactly one-pixel downward width discrepancies only when the actual sheet divides exactly into the full advertised column count. Existing row, pixel, frame-count, access and byte-budget checks remain intact. Synthetic tests for both reported layouts, exact grids, final cropped sheets, tile boundaries and malformed images passed. Actual live storyboard retrieval is still unverified. No changes to captions, selection, rendering or settings.

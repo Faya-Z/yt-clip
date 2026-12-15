@@ -83,6 +83,13 @@ def contact(raw,layout,index,ranges,duration):
     with Image.open(io.BytesIO(raw)) as img:
         # YouTube can crop BOTH axes on a final single-row sheet. Tiles keep their size.
         last = index == len(layout['ends'])-1
+        # Some advertised thumbnail widths are rounded down by one pixel
+        # (e.g. 159 or 79), whereas the CDN sheet contains exact 160/80-pixel
+        # cells. Recover the full-width grid only if it divides exactly into
+        # the advertised column count and differs by exactly one pixel.
+        # Keep all row, frame-count and image-size checks below unchanged.
+        if img.width % w and img.width % c == 0 and img.width // c == w + 1:
+            w += 1
         columns, actual_rows = img.width//w, img.height//h
         # The advertised FPS can be a replay-wide average, not an exact
         # per-sheet cadence. E.g. 25 tiles at 250 s and fps=1746/17441
