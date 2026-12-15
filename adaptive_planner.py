@@ -72,6 +72,8 @@ def validate(raw,ledger,base):
 
 FEEDBACK_PROMPT=PROMPT+''' The completed footage_review outcomes are sampled-evidence editorial judgments, not user ratings or proof of continuous watching. Use them to distinguish truly distinct new payoffs from repeated or contradicted premises. A previous rejection may reveal a misleading discovery signal; compare the specific reason to each new candidate, rather than rejecting a whole category. Insufficient evidence is uncertainty, not failure. A previous proposed clip is not user approval; prefer different genuine moments over near copies. Do not change previously saved clips.'''
 
+FEEDBACK_PROMPT_V77=FEEDBACK_PROMPT+""" These leads were NOT admitted in the initial global assessment. Reconsider only if the new footage-review context or a concrete overlooked cue changes the entertainment case materially. Do not promote weak alternatives merely because footage budget remains. A routine variant of a previous event, a novel-looking object or an ordinary reaction is insufficient. Look for a truly distinct, unusually entertaining payoff and explain the reason for changing the initial assessment. Use the shortest plausible core, remembering the collector adds handles; avoid invented precision. No quota."""
+
 def content_for(m,ledger,base,ids,feedback=None):
     all_ids=eligible(ledger,base);rows=json.loads(rank.content_for(m,ledger)[0]['text'])['candidates']
     if not ids or not set(ids)<=set(all_ids) or len(set(ids))!=len(ids):raise ValueError('Invalid adaptive screening scope')
@@ -83,13 +85,13 @@ def content_for(m,ledger,base,ids,feedback=None):
     return [dict(type='input_text',text=json.dumps(doc,ensure_ascii=False,separators=(',',':')))]
 
 
-def screening(root,m,ledger,base,session,model,budget,feedback=None,*,only_ids=None):
+def screening(root,m,ledger,base,session,model,budget,feedback=None,*,only_ids=None,reconsider=False):
     root=Path(root);path=root/'adaptive_screening.json';partial=root/'adaptive_screening_partial.json';active=root/'adaptive_screening_active.json'
     identity=dict(schema=1,ledger_id=ledger['ledger_id'],base_sha256=fingerprint(base),model=model)
     prompt=PROMPT
     if feedback is not None:
         if feedback.get('schema')!=1 or feedback.get('base_sha256')!=fingerprint(base):raise ValueError('Invalid adaptive feedback identity')
-        identity['feedback_sha256']=fingerprint(feedback);prompt=FEEDBACK_PROMPT
+        identity['feedback_sha256']=fingerprint(feedback);prompt=FEEDBACK_PROMPT_V77 if reconsider else FEEDBACK_PROMPT
     ids=eligible(ledger,base)
     if only_ids is not None:
         if not isinstance(only_ids,list) or not only_ids or len(only_ids)>20 or len(set(only_ids))!=len(only_ids) or not set(only_ids)<=set(ids):raise ValueError('Invalid adaptive round scope')

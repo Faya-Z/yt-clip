@@ -13,6 +13,9 @@ PROMPT=p.INSTRUCTIONS+"""
 The first field expected_block_ids lists EVERY required decision, in output order. Return exactly one decision per listed ID, including routine/rejected blocks. Before finishing compare the returned IDs to that list; do not skip a block. Keep reject/insufficient reasons concise (one specific sentence). Prioritise unusual physical comedy, surprising actions, memorable jokes, competitive payoffs or moving interactions. Routine demonstrations or loud reactions alone are not enough. Tracks are objects containing lines [id,start,end,text]; frames are [id,absolute_seconds]. Use only eligible references in each block. Extra context and contact-sheet frames do not authorize decisions for unlisted blocks. No quotas, no automatic rejections, no summaries.
 """
 
+V76_PROMPT=PROMPT
+PROMPT=V76_PROMPT+""" Seek genuinely stand-out, specific moments that would work for a viewer with no interest in the stream itself. A normal reaction to a new food, greeting, gift, activity or explanation is not automatically a strong lead. Look for the unexpected twist, escalation, physical gag, memorable line or consequential reaction; distinguish direct evidence from a speculative payoff_to_check. Keep visually promising uncertain leads where there is a concrete cue, not just because the scene looks unfamiliar. Repeated adjacent interactions must contain distinct comic payoffs to merit separate hypotheses. Propose the shortest plausible core that includes the essential setup and payoff; preserve uncertainty and context, but don't routinely ask for the full block. No fixed clip count."""
+
 
 def fingerprint(model,parts,prompt):
     return hashlib.sha256(json.dumps(dict(model=model,content=parts,instructions=prompt),sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
@@ -143,11 +146,13 @@ def review(job,session,model,max_requests,*,request):
     for _ in range(max_requests):
         done={q['batch_id'] for q,_ in p.pairs_for(job,m,packets)}
         remaining=[x for x in packets if x[1]['batch_id'] not in done]
+        prompt=PROMPT
         if marker.exists():
             rec=p.load(marker);batches=rec.get('batches');ids=rec.get('blocks')
             if rec.get('schema')!=1 or rec.get('package_id')!=m['package_id'] or not isinstance(batches,list) or not 1<=len(batches)<=MAX_GROUP or any(not isinstance(i,str) or i not in by_id for i in batches) or len(batches)!=len(set(batches)) or not isinstance(ids,list) or any(not isinstance(i,str) for i in ids):raise ValueError('Invalid active discovery group')
             group=[by_id[i] for i in batches];packet,parts=content_for(job,state,m,group,ids)
-            if not request.has_pending(model,parts,PROMPT):
+            if request.has_pending(model,parts,V76_PROMPT):prompt=V76_PROMPT
+            if not request.has_pending(model,parts,prompt):
                 if request.recoverable:raise cloud.CloudError('Saved discovery response cannot be matched. No new request sent.')
                 marker.unlink();return p.progress(job)
         else:
@@ -165,7 +170,7 @@ def review(job,session,model,max_requests,*,request):
                 group=group[:1];ids=wanted(group);packet,parts=content_for(job,state,m,group,ids)
             cloud.atomic_json(marker,dict(schema=1,package_id=m['package_id'],batches=[q['batch_id'] for _,q in group],blocks=ids))
         print(f'Discovery request: {len(group)} original batches, {len(ids)} required blocks, {len(parts)-1} contact sheets, {len(parts[0]["text"].encode())} text bytes.',flush=True)
-        try:request.editorial(session,model,parts,PROMPT,lambda raw:commit(job,m,group,packet,raw,model))
+        try:request.editorial(session,model,parts,prompt,lambda raw:commit(job,m,group,packet,raw,model))
         finally:
-            if not request.has_pending(model,parts,PROMPT):marker.unlink(missing_ok=True)
+            if not request.has_pending(model,parts,prompt):marker.unlink(missing_ok=True)
     return p.progress(job)

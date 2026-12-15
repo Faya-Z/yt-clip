@@ -27,8 +27,16 @@ def extended_feedback(root,base,records):
     return dict(schema=1,base_sha256=a.fingerprint(base),outcomes=outcomes)
 
 
-def slots(root,base,ledger,model):
-    ids=a.eligible(ledger,base);groups=[ids[i:i+GROUP] for i in range(0,len(ids),GROUP)];root=Path(root)/'adaptive_rounds';done={};pending=None
+def slots(root,base,ledger,model,initial_assessment=None):
+    ids=a.eligible(ledger,base);done={}
+    if initial_assessment is not None:
+        rows=initial.validate({'decisions':initial_assessment},ledger)
+        done={row['id']:row for row in rows if row['id'] in ids and row['outcome']=='review'}
+        # New plans put admitted-but-over-budget leads first. This preserves
+        # append-only record ordering when later deferred leads are promoted.
+        if ids[:len(done)]!=[i for i in ids if i in done]:raise ValueError('Initial admission priority mismatch')
+    ids=[i for i in ids if i not in done]
+    groups=[ids[i:i+GROUP] for i in range(0,len(ids),GROUP)];root=Path(root)/'adaptive_rounds';pending=None;completed=0
     for n,scope in enumerate(groups,1):
         directory=root/f'round_{n:03}';snapshot=directory/'feedback.json';result=directory/'adaptive_screening.json'
         if not snapshot.exists():
@@ -43,9 +51,9 @@ def slots(root,base,ledger,model):
         if any(saved.get(k)!=v for k,v in expected.items()):raise ValueError('Saved adaptive round differs')
         rows,errors=a.validated_rows({'decisions':saved.get('decisions')},ledger,scope)
         if errors:raise errors[0]
-        done.update(rows)
-    # No skipping ahead in the journal.
-    allowed=len(done)//GROUP+(1 if len(done)%GROUP else 0)+(1 if pending and pending[0].exists() else 0)
+        done.update(rows);completed+=1
+    # No skipping ahead in the journal. Seeded admissions have no round files.
+    allowed=completed+(1 if pending and pending[0].exists() else 0)
     if len(list(root.glob('round_*')))>allowed:raise ValueError('Non-sequential adaptive round journal')
     return done,pending
 
@@ -56,10 +64,10 @@ def all_rows(base,done):
     return [done.get(i,dict(id=i,outcome='defer',reason='Not yet assessed in this continuation')) for i in base['deferred']]
 
 
-def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause):
+def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause,*,initial_assessment=None):
     root=Path(root)
     while True:
-        done,pending=slots(root,base,ledger,model);rows=all_rows(base,done)
+        done,pending=slots(root,base,ledger,model,initial_assessment);rows=all_rows(base,done)
         records=a.load_records(root,m,ledger,base,rows,cap)
         st=a.state(m,ledger,base,rows,records,cap);unassessed=len(base['deferred'])-len(done);screened=len(st['screened'])-unassessed
         summary.update(adaptive_selected=st['processed'],adaptive_seconds_committed=st['seconds'],adaptive_screened=screened,adaptive_unassessed=unassessed,adaptive_duplicate_hypotheses=len(st['duplicates']),adaptive_pending=len(st['pending']),adaptive_over_budget=len(st['over_budget']),adaptive_complete=not(st['pending'] or st['over_budget'] or unassessed),media_pages=len(base['pages'])+len(records),selected_events=len(base['chosen'])+len(records),planned_footage_seconds=round(base['conservative_seconds']+st['seconds'],3),deferred_events=screened+unassessed+len(st['pending'])+len(st['over_budget']))
@@ -82,4 +90,4 @@ def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause):
             directory.mkdir(parents=True,exist_ok=True);cloud.atomic_json(directory/'feedback.json',feedback)
         else:return
         summary['feedback_events']=len(feedback['outcomes'])
-        a.screening(directory,m,ledger,base,session,model,budget,feedback=feedback,only_ids=scope)
+        a.screening(directory,m,ledger,base,session,model,budget,feedback=feedback,only_ids=scope,reconsider=initial_assessment is not None)

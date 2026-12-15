@@ -8,6 +8,7 @@ import candidate_rank as rank
 import adaptive_planner as adaptive
 import initial_planner as initial
 import adaptive_rounds as rounds
+import editorial_batch_v78 as grouped_edit
 import cloud_editor as cloud
 import account_store
 import edit_job as edit
@@ -25,7 +26,7 @@ EDITORIAL_ERRORS=frozenset({
     'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
     'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
     'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
-    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval','Invalid adaptive screening JSON','Invalid adaptive screening decisions','Invalid adaptive candidate bounds','Incomplete adaptive screening decisions','Saved adaptive screening differs','Invalid initial assessment JSON','Saved initial assessment differs'
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval','Invalid adaptive screening JSON','Invalid adaptive screening decisions','Invalid adaptive candidate bounds','Incomplete adaptive screening decisions','Saved adaptive screening differs','Invalid initial assessment JSON','Saved initial assessment differs','Invalid grouped editorial JSON','Invalid grouped editorial envelope','Invalid grouped editorial section','Invalid grouped editorial section identity','Incomplete grouped editorial response','Saved grouped editorial response differs'
 })
 def editorial_error(exc):
     if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
@@ -183,7 +184,7 @@ def model_for(session,requested=None):
         raise Pause('Cannot uniquely match GPT-6.3 Astra; choose an explicit advertised model slug.')
     return chosen[0]['slug']
 
-def plan_pages(m,ledger,max_seconds,local=False,order=None,assessment=None):
+def plan_pages(m,ledger,max_seconds,local=False,order=None,assessment=None,*,reuse_admission=False):
     """Distinct event hypotheses, paginated; budget omissions not rejections."""
     p.v43.assert_identity(m,'package_id');p.v43.assert_identity(ledger,'ledger_id')
     if not ledger['review_complete'] or ledger['package_id']!=m['package_id'] or ledger['video_id']!=m['video_id']:raise ValueError('Incomplete discovery')
@@ -219,6 +220,8 @@ def plan_pages(m,ledger,max_seconds,local=False,order=None,assessment=None):
             if len(current)==6 or page_seconds+charge>540:pages.append(current);current=[];page_seconds=0
         current.append(item);total+=charge;page_seconds+=charge;chosen.append(dict(event_index=i,start=a,end=b,event_time=t))
     if current:pages.append(current)
+    if reuse_admission and dispositions is not None:
+        deferred.sort(key=lambda i:dispositions[i]['outcome']!='review')
     return dict(schema=1,video_id=m['video_id'],ledger_id=ledger['ledger_id'],max_seconds=max_seconds,conservative_seconds=round(total,3),chosen=chosen,deferred=deferred,duplicates=dupes,pages=[dict(schema=1,video_id=m['video_id'],duration=dur,language='',items=items) for items in pages])
 
 def archive_info(path):
@@ -324,12 +327,19 @@ def process_page(root,i,plan,budget,session,model,signals,local=None):
     if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
     emit(f'Media and editing page {i}')
     emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
+    grouping=(root/'editorial_strategy_v78.json').exists()
+    if grouping and read(root/'editorial_strategy_v78.json')!=dict(schema=1,strategy='bounded_section_groups'):raise ValueError('Invalid editorial strategy')
+    # Only opt in before a page's first dispatch; never migrate a pending
+    # single-section receipt. A grouped marker persists through resume.
+    group_active=(evidence/grouped_edit.MARKER).exists()
+    if grouping and not group_active and not budget.recoverable:group_active=grouped_edit.enable(evidence)
+    editor=grouped_edit if group_active else edit
     editing=edit.finish(evidence,allow_partial=True)
     emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
-    while editing['status']!='proposed' or edit.has_pending(evidence,model,budget):
+    while editing['status']!='proposed' or editor.has_pending(evidence,model,budget):
         if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
         before=(editing['reviewed_sections'],budget.used,budget.recoverable)
-        editing=edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+        editing=editor.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
         emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
         if before==(editing['reviewed_sections'],budget.used,budget.recoverable):raise Pause('Editing made no progress. Check saved response and request budget.')
     if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
@@ -344,9 +354,11 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
         if read(strategy)!={'schema':1,'strategy':'editorial_admission'}:raise ValueError('Unknown initial strategy')
         adaptive_initial=True
     elif adaptive_initial and not (root/'settings.json').exists() and not (root/'media_pages.json').exists():
+        write(root/'editorial_strategy_v78.json',dict(schema=1,strategy='bounded_section_groups'))
         write(strategy,dict(schema=1,strategy='editorial_admission'))
-        write(root/'adaptive_round_strategy.json',dict(schema=1,strategy='feedback_between_groups'))
+        write(root/'adaptive_round_strategy.json',dict(schema=1,strategy='reuse_initial_admission_v77'))
     else:adaptive_initial=False
+    reuse_admission=(root/'adaptive_round_strategy.json').exists() and read(root/'adaptive_round_strategy.json')==dict(schema=1,strategy='reuse_initial_admission_v77')
     bind(root/'settings.json',dict(schema=1,video_id=vid,model=model,max_seconds=max_seconds,local_sha256=p.digest(local) if local else None))
     summary=dict(schema=1,video_id=vid,status='in_progress',previews=0)
     try:
@@ -366,7 +378,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
         if adaptive_initial:
             if (root/'media_pages.json').exists() and not (root/'initial_assessment.json').exists():raise ValueError('Missing saved initial assessment')
             assessment=initial.assess(root,m,ledger,session,model,budget)
-            pages=plan_pages(m,ledger,max_seconds,local is not None,assessment=assessment)
+            pages=plan_pages(m,ledger,max_seconds,local is not None,assessment=assessment,reuse_admission=reuse_admission)
             screened=sum(r['outcome']=='defer' for r in assessment)
             summary.update(initial_strategy='editorial_admission',initial_screened=screened,initial_over_budget=len(pages['deferred'])-screened)
             emit(f'Initial assessment: {len(assessment)-screened} worth examining, {screened} screened for now; no footage quota.')
@@ -396,14 +408,14 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
             summary['adaptive_seconds']=adaptive_seconds
             emit('Stage: Planning')
             if (root/'adaptive_round_strategy.json').exists():
-                if read(root/'adaptive_round_strategy.json')!=dict(schema=1,strategy='feedback_between_groups'):raise ValueError('Invalid adaptive round strategy')
+                if not reuse_admission and read(root/'adaptive_round_strategy.json')!=dict(schema=1,strategy='feedback_between_groups'):raise ValueError('Invalid adaptive round strategy')
                 write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
                 base_previews=summary['previews'];processed={}
                 def process_records(records):
                     for record in records:
                         if record['page'] not in processed:processed[record['page']]=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
                     return base_previews+sum(processed.values())
-                rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause)
+                rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause,initial_assessment=assessment if reuse_admission else None)
             else:
                 context=initial.feedback(root,pages) if adaptive_initial else None
                 if context is not None:

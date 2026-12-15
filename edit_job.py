@@ -26,6 +26,24 @@ PROMPT = V73_PROMPT + """
 Caption calibration: write for the specific moment rather than using one meme template repeatedly. The five shortlisted options should be genuinely different readings of the scene, not synonyms of the same punchline. Consider a short dry reaction, a concrete reversal, a curiosity-led observation, a playful exaggeration or analogy, and an event-specific direct description when those fit; these are possibilities, not required slots. Vary openings naturally across nearby clips, avoid overusing 'Bro', gaming metaphors, ALL CAPS and identical emoji endings. Prefer wording that fits in one to three readable overlay lines; short captions can be stronger, but do not sacrifice a good joke to a length quota. Avoid generic hype and engagement bait. A headline should frame the action without narrating the entire payoff. User feedback favored the existing humour with modestly more variation, not a wholesale change. Do not copy example wording or infer viral performance from the style.
 """
 
+V74_PROMPT = PROMPT
+# Remove the contradictory older guidance for new requests, retaining exact
+# V7.4 prompt for pending receipts. Old saved decisions remain immutable.
+PROMPT = V73_PROMPT.replace(captions.POLICY,captions.POLICY_V77) + """
+This is a selective entertainment account, not a highlights archive. A complete event is NOT enough to deserve a clip. First ask what makes the footage itself unusually funny, surprising, impressive or memorable to a viewer unfamiliar with this stream. Reject routine cultural demonstrations, predictable novelty, polite reactions, mildly interesting trophies and ordinary conversation unless the actual evidence shows a genuinely strong escalation, reversal or reaction. Do not let a clever caption rescue a weak event. Prefer a smaller set of strong clips to approving every candidate; there is no required rejection rate or target count. In the decision reason identify the specific entertainment beat and why it is stronger than a routine version of this event, or explain why it falls short. If the evidence is too sparse to judge, use insufficient_evidence, not optimistic approval.
+Pacing: challenge any cut whose marked payoff takes a long time to arrive or whose reaction continues long afterward. Examine a cut opening on the first immediately compelling action; back up only for indispensable context. If a later joke or escalation justifies the additional duration, explicitly identify it; don't keep long polite thanks, repeated explanations or walking just because they follow the payoff. Never sacrifice a genuinely funny longer sequence or invent timestamps to meet a duration target. The retained handles are for human adjustment, not mandatory content. Caption style: use the updated caption policy above, not formal descriptive copy. The first five should be strong enough to publish without regeneration. Review the actual pool and check that at least three selected captions contain appropriate emojis. Preserve the boundary_review and framing contracts above.
+"""
+
+
+V77_PROMPT = PROMPT
+PROMPT = V77_PROMPT + """
+Treat this like selecting a clip to send to a friend who does not follow the stream. Before proposing, test the real event against three alternatives: (1) a routine version of the same interaction, (2) the most entertaining supported beat without a caption, and (3) a shorter cut ending immediately after that beat resolves. If the caption is doing all the work, reject. A recognizable competitive win, genuine surprise, comic misunderstanding, physical escalation or memorable line can be enough; ordinary gifts, instructions, laughter and spectacle are not automatically enough. Give the observable difference between the routine and memorable versions in the reason. Use evidence near the payoff as well as the opening; a sampled frame alone cannot verify a spoken joke. Distinguish a supported action or timed utterance from speculation. If several beats genuinely build on one another, preserve them; otherwise favor the strongest self-contained beat. Never reward controversy or exaggeration that misrepresents footage.
+Caption style guide (derived from observed public clipping titles/descriptions and user feedback, not a viral-performance formula): write a reaction from a viewer's point of view rather than an explanatory news headline. Short casual questions, disbelief, abrupt reversals, one concrete detail, and a cheeky observation often read naturally. Direct descriptions can still work if the premise itself is absurd. Vary sentence rhythm: a fragment, a question, a blunt reaction, a playful exaggeration, a reversal. Avoid forcing all five into these categories or into the same 'bro' setup. Prefer concrete words over elaborate analogies; don't use words like 'architect', 'ceremony coordinator', 'strategic manoeuvre' or 'plot twist' merely to sound witty. Mild profanity or a double emoji is fine when natural; don't mechanically repeat emojis or make every option aggressive. No hashtags in on-screen text. Think of the caption as a joke or framing layer, not a recap. Reject captions that would be equally plausible on an unrelated clip, even with the name swapped. Compare the five against each other and replace any filler with the better original pool idea BEFORE returning. Aim for at least three genuinely funny emoji options without adding another call. For factual claims, distinguish obviously playful hyperbole from a misleading allegation. Do not borrow published titles verbatim or assume the source examples are true.
+"""
+
+PROMPT_HISTORY = (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,V74_PROMPT,V77_PROMPT,PROMPT)
+
+
 def boundary_review(value,a,p,b):
     # Advisory editorial reasoning, not a detector of actual completed speech.
     if not isinstance(value,dict):raise ValueError('Invalid boundary review')
@@ -42,7 +60,7 @@ def decode(raw,m,e):
         for d in r['decisions']:
             if not isinstance(d,dict):continue
             cp=d.get('caption_pool')
-            if isinstance(cp,dict) and set(cp)=={'pool','selected'}:
+            if isinstance(cp,dict) and set(cp) in ({'pool','selected'},{'pool','selected','emoji_reserves'}):
                 d['caption_pool']=dict(schema=1,clip_id=d.get('clip_id'),event_anchor=d.get('event_anchor'),editorial_review='proposed',**cp)
         r=dict(schema=1,video_id=m['video_id'],plan_sha256=m['plan_sha256'],section=e['name'],decisions=r['decisions'])
     return r
@@ -131,7 +149,7 @@ def has_pending(root,model,request):
     m,rows=scope(root)
     for _,e in rows:
         identity={'video_id':m['video_id'],'plan_sha256':m['plan_sha256']};parts=image_content(root,e);parts.insert(0,dict(type='input_text',text=json.dumps(identity)))
-        if any(request.has_pending(model,parts,prompt) for prompt in (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,PROMPT)):return True
+        if any(request.has_pending(model,parts,prompt) for prompt in PROMPT_HISTORY):return True
     return False
 
 def review(root,session,model,max_requests,request=cloud.respond):
@@ -147,10 +165,8 @@ def review(root,session,model,max_requests,request=cloud.respond):
         prompt=PROMPT
         pending=False
         if hasattr(request,'has_pending'):
-            if request.has_pending(model,parts,LEGACY_PROMPT):prompt=LEGACY_PROMPT;pending=True
-            elif request.has_pending(model,parts,V72_PROMPT):prompt=V72_PROMPT;pending=True
-            elif request.has_pending(model,parts,V73_PROMPT):prompt=V73_PROMPT;pending=True
-            elif request.has_pending(model,parts,PROMPT):pending=True
+            for candidate in PROMPT_HISTORY:
+                if request.has_pending(model,parts,candidate):prompt=candidate;pending=True;break
         if dest.exists():
             prior=load(dest)
             if prior['fingerprint']!=fp:raise ValueError('Previously reviewed evidence changed')
@@ -159,7 +175,11 @@ def review(root,session,model,max_requests,request=cloud.respond):
         if made>=max_requests:break
         if hasattr(request,'recoverable') and request.recoverable and not pending:continue
         def commit(raw):
-            response=decode(raw,m,e);validate(m,e,response)
+            response=decode(raw,m,e);cuts,_=validate(m,e,response)
+            if prompt in (V77_PROMPT,PROMPT):
+                for cut in cuts:
+                    count=captions.emoji_count(cut['captions'])
+                    if count<3:print(f'Caption quality advisory: {cut["clip_id"]}: {count}/5 emoji-bearing options; target 3. Saved without a retry.',flush=True)
             value=dict(model=model,provider='ChatGPT plan',fingerprint=fp,response=response)
             if dest.exists():
                 if load(dest)!=value:raise ValueError('Saved identity differs')
