@@ -3,6 +3,7 @@ from pathlib import Path
 import quality_check as q
 import edit_job as e
 import job_runner as j
+@unittest.skipUnless(q.FIXTURE.is_dir(), "Optional Shanghai fixture not bundled with source-only kit")
 class BenchmarkTests(unittest.TestCase):
     def test_fixture(self):
         _,rows=q.verify_fixture(q.FIXTURE);self.assertEqual(len(rows),2);self.assertEqual(q.report(q.FIXTURE)['reviewed'],0)

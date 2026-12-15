@@ -116,6 +116,11 @@ class ActualEvidenceTests(unittest.TestCase):
             ed=Path(d)/'editing';shutil.copytree(root/'page_001/editing',ed,ignore=shutil.ignore_patterns('cloud_responses','Proposed_Edits.json'));self.assertTrue(batch.enable(ed));m,rows,doc=batch.scope(ed);self.assertEqual(doc['groups'],[['section_01','section_02'],['section_03']]);self.assertEqual(sum(len(e['images']) for e in rows.values()),12)
             def replay_model(s,model,parts,prompt,**kw):
                 names=json.loads(parts[0]['text'])['expected_sections'];return json.dumps({'sections':[dict(section=name,decisions=edit.load(root/'page_001/editing/cloud_responses'/f'{name}.json')['response']['decisions']) for name in names]})
-            b=j.RequestBudget(Path(d)/'requests',2,2,replay_model);res=batch.review(ed,None,'mock',2,b);self.assertEqual(res['reviewed_sections'],3);self.assertEqual(res['proposed_clips'],3);self.assertEqual(b.used,2);self.assertEqual(edit.load(ed/'Proposed_Edits.json'),edit.load(root/'page_001/editing/Proposed_Edits.json'))
+            for names in doc['groups']:
+                parts=batch.group_parts(ed,m,rows,names)
+                b=j.RequestBudget(Path(d)/'requests',1,2,replay_model)
+                with self.assertRaises(OSError):b.editorial(None,'mock',parts,batch.V78_PROMPT,lambda raw:(_ for _ in ()).throw(OSError('simulated lock')))
+                b=j.RequestBudget(Path(d)/'requests',1,2,lambda *a,**k:self.fail('No repeated request'));res=batch.review(ed,None,'mock',1,b);self.assertEqual(b.used,0)
+            self.assertEqual(res['reviewed_sections'],3);self.assertEqual(res['proposed_clips'],3);self.assertEqual(edit.load(ed/'Proposed_Edits.json'),edit.load(root/'page_001/editing/Proposed_Edits.json'))
 
 if __name__=='__main__':unittest.main()

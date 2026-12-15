@@ -38,7 +38,7 @@ class QualityV77Tests(unittest.TestCase):
         def feedback(root,b,records):
             return dict(schema=1,base_sha256=a.fingerprint(b),outcomes=[dict(id=x['chosen']['event_index'],outcome='reject',reason='Synthetic result') for x in records])
         def model(s,mod,parts,prompt,**kw):
-            doc=json.loads(parts[0]['text']);requests.append(doc['expected_ids']);self.assertEqual(prompt,a.FEEDBACK_PROMPT_V77)
+            doc=json.loads(parts[0]['text']);requests.append(doc['expected_ids']);self.assertEqual(prompt,a.FEEDBACK_PROMPT_V77+a.policy.SELECTION)
             self.assertEqual([x['id'] for x in doc['footage_review']],[2,4]);return response(doc)
         with tempfile.TemporaryDirectory() as d,patch.object(r,'extended_feedback',side_effect=feedback):
             root=Path(d);summary={};b=j.RequestBudget(root/'requests',2,5,model)

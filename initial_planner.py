@@ -13,6 +13,7 @@ import candidate_rank as rank
 import cloud_editor as cloud
 import pipeline as p
 import ranking_visual_v78 as visuals
+import editorial_policy_v79 as policy
 
 SMALL_LIMIT = 64
 MAX_COMBINED_BYTES = 64 * 1024
@@ -25,6 +26,9 @@ V77_PROMPT = PROMPT
 V78_PROMPT = V77_PROMPT + """ The timed_context entries are nearby raw captions, not verified speech; clocks are separate and may disagree. The cited_frame_times are sparse storyboard sample timestamps, not proof of continuous action. Use these to check whether the proposed payoff is actually supported, whether several candidates describe the same interaction, and whether a shorter core is plausible. Distinguish a concrete memorable beat from a generic description of a scene; do not assume a question implies the answer was funny. A candidate can remain review-worthy on compelling visual cues even when caption text is missing. Rank the most compelling supported payoffs first, and reject routine filler rather than filling a budget. Use the same JSON contract."""
 
 V78_VISUAL_PROMPT = V78_PROMPT + """ The additional contact sheets contain only previously collected, reference-labelled storyboard frames. Each candidate's ranking_frame_refs lists which supplied labels are relevant; consult only those frames for its actual visual cues. Other cited frames may not be shown. Use them to compare physical comedy, escalation and distinctness across candidates. A static pose does not prove motion, an expression does not prove humour, and a frame before or after an event may miss its payoff. Treat a promising but unverified visual event as a hypothesis; do not fabricate the missing action. Use the same JSON contract. The contact sheets are not new source footage."""
+
+V79_PROMPT=V78_PROMPT+policy.SELECTION
+V79_VISUAL_PROMPT=V78_VISUAL_PROMPT+policy.SELECTION
 
 def all_base(m, ledger, order):
     return dict(schema=1, video_id=m['video_id'], ledger_id=ledger['ledger_id'], chosen=[],
@@ -93,17 +97,19 @@ def assess(root,m,ledger,session,model,budget):
         if path.exists():
             if p.load(path)!=value:raise ValueError('Saved initial assessment differs')
         else:cloud.atomic_json(path,value)
-    prompt=PROMPT
+    prompt=V77_PROMPT+policy.SELECTION
     if path.exists() and not budget.recoverable:return checked()
     if mode=='combined':
         # Match old receipts using their original payload before selecting new evidence.
         if budget.has_pending(model,parts,V76_PROMPT):prompt=V76_PROMPT
         elif budget.has_pending(model,parts,V77_PROMPT):prompt=V77_PROMPT
         elif (root/'editorial_strategy_v78.json').exists():
-            parts=content_for_v78(m,ledger);prompt=V78_PROMPT
-            if not budget.has_pending(model,parts,prompt):
+            parts=content_for_v78(m,ledger);prompt=V79_PROMPT
+            if budget.has_pending(model,parts,V78_PROMPT):prompt=V78_PROMPT
+            elif not budget.has_pending(model,parts,prompt):
                 enriched=visuals.content(root,m,ledger,parts)
-                if enriched is not None:parts=enriched;prompt=V78_VISUAL_PROMPT
+                if enriched is not None:
+                    parts=enriched;prompt=V78_VISUAL_PROMPT if budget.has_pending(model,parts,V78_VISUAL_PROMPT) else V79_VISUAL_PROMPT
     if path.exists():
         rows=checked()
         if mode!='combined' or not budget.has_pending(model,parts,prompt):return rows
@@ -114,7 +120,7 @@ def assess(root,m,ledger,session,model,budget):
     else:
         order=rank.order(root,m,ledger,session,model,budget)
         # Separate directory so the later continuation has its own journal.
-        rows=adaptive.screening(root/'initial_screening',m,ledger,all_base(m,ledger,order),session,model,budget)
+        rows=adaptive.screening(root/'initial_screening',m,ledger,all_base(m,ledger,order),session,model,budget,source_root=root)
         commit_rows(rows)
     return checked()
 

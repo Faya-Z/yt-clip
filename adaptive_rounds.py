@@ -90,4 +90,4 @@ def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause,*
             directory.mkdir(parents=True,exist_ok=True);cloud.atomic_json(directory/'feedback.json',feedback)
         else:return
         summary['feedback_events']=len(feedback['outcomes'])
-        a.screening(directory,m,ledger,base,session,model,budget,feedback=feedback,only_ids=scope,reconsider=initial_assessment is not None)
+        a.screening(directory,m,ledger,base,session,model,budget,feedback=feedback,only_ids=scope,reconsider=initial_assessment is not None,source_root=root)

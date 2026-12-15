@@ -137,3 +137,9 @@
 !/editorial_batch_v78.py
 !/ranking_visual_v78.py
 !/test_editorial_v78.py
+
+!/editorial_policy_v79.py
+!/screening_evidence_v79.py
+!/test_editorial_v79.py
+!/StreamCut-editorial-specification.md
+!/StreamCut-development-checkpoint.md

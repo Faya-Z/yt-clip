@@ -17,7 +17,7 @@ MAX_ITEMS=3
 MAX_TEXT_BYTES=64*1024
 MAX_PAYLOAD_BYTES=8*1024*1024
 # Frozen for request identity: future versions must preserve this constant.
-PROMPT=edit.PROMPT+"""
+GROUP_FORMAT="""
 GROUPED REVIEW FORMAT (overrides the single-section output envelope above):
 Return exactly {"sections":[{"section":"section_01","decisions":[...]}]}.
 Every supplied section must appear exactly once; within each, decide every
@@ -29,6 +29,9 @@ of sections is NOT a target for clips. Do not compromise detail or caption
 quality to finish the group. No summary or prose outside JSON.
 """
 
+
+V78_PROMPT=edit.V78_PROMPT+GROUP_FORMAT
+PROMPT=edit.PROMPT+GROUP_FORMAT
 
 def size(parts):
     return len(json.dumps(parts,ensure_ascii=False).encode('utf-8'))
@@ -87,7 +90,7 @@ def scope(root):
     return m,by_name,doc
 
 
-def checked_group(raw,m,by_name,names):
+def checked_group(raw,m,by_name,names,*,v79=False):
     try:result=json.loads(raw)
     except ValueError:raise ValueError('Invalid grouped editorial JSON') from None
     if not isinstance(result,dict) or set(result)!={'sections'} or not isinstance(result['sections'],list):raise ValueError('Invalid grouped editorial envelope')
@@ -96,7 +99,7 @@ def checked_group(raw,m,by_name,names):
         if not isinstance(row,dict) or set(row)!={'section','decisions'}:raise ValueError('Invalid grouped editorial section')
         name=row['section']
         if not isinstance(name,str) or name not in names or name in rows:raise ValueError('Invalid grouped editorial section identity')
-        e=by_name[name];response=edit.decode(json.dumps({'decisions':row['decisions']},ensure_ascii=False),m,e)
+        e=by_name[name];response=edit.decode(json.dumps({'decisions':row['decisions']},ensure_ascii=False),m,e,v79=v79)
         cuts,_=edit.validate(m,e,response);rows[name]=(response,cuts)
     if set(rows)!=set(names):raise ValueError('Incomplete grouped editorial response')
     return rows
@@ -105,7 +108,7 @@ def checked_group(raw,m,by_name,names):
 def has_pending(root,model,request):
     if not request.recoverable:return False
     m,by_name,doc=scope(root)
-    return any(request.has_pending(model,group_parts(root,m,by_name,names),PROMPT) for names in doc['groups'])
+    return any(request.has_pending(model,group_parts(root,m,by_name,names),pr) for names in doc['groups'] for pr in (V78_PROMPT,PROMPT))
 
 
 def review(root,session,model,max_requests,request):
@@ -113,7 +116,8 @@ def review(root,session,model,max_requests,request):
     root=Path(root);m,by_name,doc=scope(root);out=root/'cloud_responses';out.mkdir(exist_ok=True);made=0
     for names in doc['groups']:
         parts=group_parts(root,m,by_name,names)
-        pending=request.has_pending(model,parts,PROMPT)
+        prompt=V78_PROMPT if request.has_pending(model,parts,V78_PROMPT) else PROMPT
+        pending=request.has_pending(model,parts,prompt)
         existing={}
         for name in names:
             f=out/(name+'.json')
@@ -126,16 +130,14 @@ def review(root,session,model,max_requests,request):
         if made>=max_requests:break
         if request.recoverable and not pending:continue
         def commit(raw):
-            checked=checked_group(raw,m,by_name,names)
+            checked=checked_group(raw,m,by_name,names,v79=prompt==PROMPT)
             values={name:dict(model=model,provider='ChatGPT plan',fingerprint=doc['fingerprints'][name],response=checked[name][0]) for name in names}
             if any(values[name]!=value for name,value in existing.items()):raise ValueError('Saved grouped editorial response differs')
             for name in names:
                 if name in existing:continue
-                for cut in checked[name][1]:
-                    count=edit.captions.emoji_count(cut['captions'])
-                    if count<3:print(f'Caption quality advisory: {name}/{cut["clip_id"]}: {count}/5 emoji-bearing options; target 3. Saved without a retry.',flush=True)
+                edit.headline_advisories(checked[name][1],name)
                 cloud.atomic_json(out/(name+'.json'),values[name])
         print(f'Grouped editorial review: {len(names)} sections, {sum(len(by_name[n]["items"]) for n in names)} candidates, {sum(p["type"]=="input_image" for p in parts)} contact sheets.',flush=True)
-        request.editorial(session,model,parts,PROMPT,commit);made+=1
+        request.editorial(session,model,parts,prompt,commit);made+=1
     if request.recoverable:raise cloud.CloudError('Saved grouped editing response cannot be matched. No new request sent.')
     return edit.finish(root,allow_partial=True)

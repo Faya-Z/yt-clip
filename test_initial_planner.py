@@ -81,7 +81,7 @@ class InitialTests(unittest.TestCase):
     def test_feedback_bound_to_exact_request(self):
         m,l,base=fixture(5);context=dict(schema=1,base_sha256=a.fingerprint(base),outcomes=[dict(id=base['chosen'][0]['event_index'],outcome='reject',reason='Fixture, ordinary dialogue')]);calls=[]
         def model(s,mod,parts,prompt,**kw):
-            doc=json.loads(parts[0]['text']);self.assertEqual(doc['footage_review'],context['outcomes']);self.assertEqual(prompt,a.FEEDBACK_PROMPT);calls.append(1);return response(doc)
+            doc=json.loads(parts[0]['text']);self.assertEqual(doc['footage_review'],context['outcomes']);self.assertEqual(prompt,a.FEEDBACK_PROMPT+a.policy.SELECTION);calls.append(1);return response(doc)
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);b=j.RequestBudget(root/'requests',1,1,model);rows=a.screening(root,m,l,base,None,'mock',b,feedback=context)
             self.assertEqual(a.screening(root,m,l,base,None,'mock',b,feedback=context),rows);self.assertEqual(calls,[1]);self.assertEqual(b.used,1)

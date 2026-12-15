@@ -421,7 +421,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
                 if context is not None:
                     summary['feedback_events']=len(context['outcomes'])
                     emit(f'Adaptive screening uses {len(context["outcomes"])} completed footage-review outcomes (not user approvals).')
-                rows=adaptive.screening(root,m,ledger,pages,session,model,budget,feedback=context) if context is not None else adaptive.screening(root,m,ledger,pages,session,model,budget)
+                rows=adaptive.screening(root,m,ledger,pages,session,model,budget,feedback=context,source_root=root) if context is not None else adaptive.screening(root,m,ledger,pages,session,model,budget,source_root=root)
                 records=adaptive.load_records(root,m,ledger,pages,rows,adaptive_seconds)
                 write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
                 def update_adaptive():

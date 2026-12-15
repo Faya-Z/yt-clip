@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib, json, re, unicodedata
 from pathlib import Path
+import editorial_policy_v79 as policy
 
 POLICY = '''After approving an actual clip, brainstorm 20–30 short captions independently. Be a TikTok clip account, not a marketing team: funny, unhinged, playful disrespect/roasting, absurd comparisons, spicy opinions, curiosity, clickbait and playful ragebait when they genuinely fit. A joke or exaggerated opinion can provoke disagreement; never invent an event/result, present a harmful false allegation as fact, or target protected traits. Use emojis and capitals naturally: all five can contain the same emoji if it works, and none is also fine. No emoji quota, required opener, or fixed stylistic slots. Re-read the pool and remove generic descriptions, filler, repeated punchlines, weak references and forced jokes. Select five genuinely competitive, distinct angles; order the best first, and replace weak alternatives instead of padding. Record a brief reason each selected caption works and an event anchor supporting it. No user approval until user rates. Automated checks are structural, not a humour or truth detector.'''
 
@@ -20,7 +21,7 @@ def normal(text):
     # Ignore emoji, case and punctuation when detecting duplicate wording.
     return ' '.join(re.findall(r'\w+',unicodedata.normalize('NFKC',text).casefold()))
 
-def validate(doc):
+def validate(doc,*,v79=False):
     if doc.get('schema')!=1 or not isinstance(doc.get('clip_id'),str) or not doc['clip_id'].strip():raise ValueError('invalid caption review identity')
     if not isinstance(doc.get('event_anchor'),str) or not doc['event_anchor'].strip():raise ValueError('event anchor required')
     pool=doc.get('pool');selected=doc.get('selected')
@@ -39,7 +40,7 @@ def validate(doc):
     # count, never to rewrite a joke or invent a caption. Keep the best option
     # first wherever possible, preserve original receipt and old documents.
     reserves=doc.get('emoji_reserves',[])
-    if emoji_count(options)<3 and isinstance(reserves,list):
+    if not v79 and emoji_count(options)<3 and isinstance(reserves,list):
         occupied=set(indices);words={normal(t) for t in options}
         for item in reserves[:3]:
             if emoji_count(options)>=3:break
@@ -51,6 +52,24 @@ def validate(doc):
             pos=next((j for j in range(4,-1,-1) if not has_emoji(options[j])),None)
             if pos is None:break
             options[pos]=candidate;occupied.add(idx);words.add(normal(candidate))
+    if v79:
+        options=[policy.censor(c) for c in options]
+        if len({normal(c) for c in options})!=5:raise ValueError('duplicate selected captions')
+        # Use only alternatives the model explicitly nominated as competitive
+        # in the SAME response. Never generate another joke or silently pick
+        # an unvetted brainstorm idea. Fix known rejected examples first.
+        rejected={normal(policy.censor(c)) for c in policy.REJECTED}
+        occupied=set(indices);words={normal(t) for t in options}
+        for item in reserves[:3] if isinstance(reserves,list) else []:
+            if not isinstance(item,dict):continue
+            idx=item.get('index');reason=item.get('reason')
+            if type(idx) is not int or not 0<=idx<len(pool) or idx in occupied or not isinstance(reason,str) or not reason.strip():continue
+            candidate=policy.censor(pool[idx]);norm=normal(candidate)
+            if not has_emoji(candidate) or norm in rejected or norm in words:continue
+            pos=next((j for j in range(4,-1,-1) if normal(options[j]) in rejected),None)
+            if pos is None and emoji_count(options)<3:pos=next((j for j in range(4,-1,-1) if not has_emoji(options[j])),None)
+            if pos is None:break
+            options[pos]=candidate;occupied.add(idx);words.add(norm)
     # Advisory only: lexical resemblance can be a useful check, not a comedy score.
     flags=[]
     for i,a in enumerate(options):
@@ -58,9 +77,14 @@ def validate(doc):
         for j,b in enumerate(options[:i]):
             bb=set(normal(b).split());ratio=len(aa&bb)/len(aa|bb)
             if ratio>=.72:flags.append(dict(pair=[j,i],flag='similar_wording'))
+    if v79:
+        rejected={normal(policy.censor(c)) for c in policy.REJECTED}
+        for i,option in enumerate(options):
+            if normal(option) in rejected:flags.append(dict(flag='exact_rejected_example',index=i))
+        if emoji_count(options)<3:flags.append(dict(flag='insufficient_emoji_options'))
     return dict(clip_id=doc['clip_id'],captions=options,pool_size=len(pool),flags=flags,
                 pool_sha256=hashlib.sha256(json.dumps(doc,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
-                user_approved=False,humour_score=None,note='Editorial proposals; no emoji quota or automatic humour/factual validation.')
+                user_approved=False,humour_score=None,note=('Editorial proposals; target three emoji options; no automatic humour/factual validation.' if v79 else 'Editorial proposals; no emoji quota or automatic humour/factual validation.'))
 
 if __name__=='__main__':
     import argparse
