@@ -228,7 +228,7 @@ def rendered_path(folder,c,review):
     return inside(folder/'human_exports'/c['clip_id']/key,folder),key
 
 
-def render_local(job,page,cid):
+def render_local(job,page,cid,*,callback=None,cancel=None):
     folder,_,c=lookup(job,page,cid,verify=True);review=read(review_path(folder,c))
     if review.get('schema')!=1 or review.get('identity')!=identity(c) or review.get('status')!='approved':raise ValueError('Approve the cut and caption before exporting')
     meta=prepare(job,page,cid);source,_=cached(folder,c,verify=True);choice=valid_choice(c,review,meta)
@@ -243,7 +243,7 @@ def render_local(job,page,cid):
     with tempfile.TemporaryDirectory(dir=root.parent,prefix='.render-') as tmp:
         work=Path(tmp);stage=work/'result';stage.mkdir();target=stage/'video.mp4';overlay=None
         if choice.get('style')=='v3':
-            design=v3.render(source,target,work,choice,sub,meta['media'],meta['start_ms'],360)
+            design=v3.render(source,target,work,choice,sub,meta['media'],meta['start_ms'],360,callback=callback,cancel=cancel)
             duration=design['duration'];overlay=design['overlay']
         else:
             # Deliberately label as a low-resolution review export; never pretend it is HD.
@@ -259,7 +259,8 @@ def render_local(job,page,cid):
             subprocess.run(cmd,check=True,timeout=180,cwd=work)
         media=batch.probe(target)
         if abs(media['duration']-duration)>.25 or media['audio']!=meta['media']['audio'] or (media['width'],media['height'])!=(360,640):raise ValueError('Reviewed export media mismatch')
-        subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(target),'-f','null','-'],check=True,timeout=120)
+        if choice.get('style')=='v3':v3.progress.verify(target,duration,callback=callback,cancel=cancel)
+        else:subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(target),'-f','null','-'],check=True,timeout=120)
         result=dict(schema=1,key=key,review=review,media=media,sha256=batch.sha(target),bytes=target.stat().st_size,overlay=overlay,subtitles=dict(track=sub['track'],cues=len(sub['cues'])) if sub else None,quality='local_review_360p')
         if choice.get('style')=='v3':result['presentation']=design
         cloud.atomic_json(stage/'export.json',result);os.rename(stage,root)

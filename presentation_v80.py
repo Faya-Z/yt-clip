@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 from Collector_V4 import framing_v65 as framing
 import edit_ranges_v80 as ranges
+import export_progress_v81 as progress
 
 VERSION='v3-20261215'
 
@@ -95,26 +96,36 @@ def ass(data,g,size):
 def variant(choice,sub):
     return 'v3-'+hashlib.sha256(json.dumps([VERSION,choice,sub],ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:24]
 
-def render(source,target,work,choice,sub,media,clock,res):
+def render(source,target,work,choice,sub,media,clock,res,*,callback=None,cancel=None):
     """Render actual concatenated audio/video. Subtitle times must already be remapped."""
     source,target,work=map(lambda p:Path(p).resolve(),(source,target,work));w,h=res,round(res*16/9);g=geometry(w,h,media['width'],media['height'],choice.get('crop_focus'));a,b=choice['start_ms'],choice['end_ms'];rows=choice.get('skips',[]);kept=ranges.segments(a,b,rows)
     duration=sum(y-x for x,y in kept)/1000;graph=[];inputs=[];audio=media['audio'];overlay=None
-    cmd=['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(source),'-filter_complex_threads','2']
+    n=progress.threads();cmd=['ffmpeg','-nostdin','-v','error','-xerror','-threads',str(n),'-i',str(source),'-filter_complex_threads',str(min(4,n))]
     if choice['overlay'] and choice['caption']:
-        overlay=headline(work/'headline.png',choice['caption'],choice['size'],g);cmd+=['-i',str(work/'headline.png')]
+        overlay=headline(work/'headline.png',choice['caption'],choice['size'],g)
+        # Composite only the non-transparent title rectangle, aligned to the
+        # 4:2:0 chroma grid; visual geometry and exact raster remain unchanged.
+        with Image.open(work/'headline.png') as image:
+            x0,y0,x1,y1=image.getchannel('A').getbbox();x0-=x0%2;y0-=y0%2;x1=min(w,x1+x1%2);y1=min(h,y1+y1%2)
+            image.crop((x0,y0,x1,y1)).save(work/'headline-crop.png')
+        cmd+=['-i',str(work/'headline-crop.png')]
     for i,(x,y) in enumerate(kept):
         start,end=(x-clock)/1000,(y-clock)/1000
         if start<-.001:raise ValueError('Edit precedes retained source')
         graph.append(f'[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{i}]');inputs.append(f'[v{i}]')
         if audio:graph.append(f'[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{i}]');inputs.append(f'[a{i}]')
-    graph.append(''.join(inputs)+f'concat=n={len(kept)}:v=1:a={int(audio)}[joined]'+('[sound]' if audio else ''))
+    if len(kept)>1:
+        graph.append(''.join(inputs)+f'concat=n={len(kept)}:v=1:a={int(audio)}[joined]'+('[sound]' if audio else ''))
+    else:
+        graph.append('[v0]null[joined]')
+        if audio:graph.append('[a0]anull[sound]')
     vf=video_filter(g)
     if sub and sub['cues']:
         (work/'subtitles.ass').write_text(ass(sub,g,choice.get('subtitle_size',94)),encoding='utf-8');vf+=',ass=subtitles.ass'
     graph.append('[joined]'+vf+'[base]')
-    if overlay:graph.append('[base][1:v]overlay=0:0:eof_action=repeat[out]')
+    if overlay:graph.append(f'[base][1:v]overlay={x0}:{y0}:eof_action=repeat[out]')
     cmd+=['-filter_complex',';'.join(graph),'-map','[out]' if overlay else '[base]']
     if audio:cmd+=['-map','[sound]','-c:a','aac','-b:a','192k' if res>360 else '128k']
-    cmd+=['-c:v','libx264','-threads','2','-preset','fast' if res>360 else 'veryfast','-crf','18' if res>360 else '19','-pix_fmt','yuv420p','-t',f'{duration:.3f}','-movflags','+faststart','-map_metadata','-1',str(target)]
-    subprocess.run(cmd,cwd=work,check=True,timeout=900 if res>360 else 240)
-    return dict(layout=g,overlay=overlay,subtitle_font=subtitle_font()[1],duration=duration,skips=rows)
+    cmd+=['-c:v','libx264','-threads',str(n),'-preset','veryfast','-crf','18' if res>360 else '19','-pix_fmt','yuv420p','-t',f'{duration:.3f}','-movflags','+faststart','-map_metadata','-1',str(target)]
+    progress.run_ffmpeg(cmd,cwd=work,duration=duration,callback=callback,cancel=cancel,timeout=900 if res>360 else 240)
+    return dict(layout=g,overlay=overlay,subtitle_font=subtitle_font()[1],duration=duration,skips=rows,encoding={'codec':'libx264','preset':'veryfast','crf':18 if res>360 else 19,'threads':n,'source_fps_preserved':True})

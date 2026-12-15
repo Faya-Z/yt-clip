@@ -26,6 +26,7 @@ class Budget:
         self.limit, self.reserved, self.received, self.requests = limit, 0, 0, 0
         self.lock = threading.Lock()
         self.diagnostics = {}  # Safe, non-URL transport metadata.
+        self.on_count = None
 
     def reserve(self, size):
         with self.lock:
@@ -37,6 +38,8 @@ class Budget:
     def count(self, size):
         with self.lock:
             self.received += size
+            received = self.received
+        if self.on_count is not None:self.on_count(received)
 
 
 def approved(url):

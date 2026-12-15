@@ -58,7 +58,7 @@ def validate_source(path,identity):
     if min(info['width'],info['height'])!=identity['resolution'] or not info['audio']:raise SectionError('requested_hd_or_audio_missing')
     return info
 
-def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media):
+def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media,progress=None):
     root.mkdir(parents=True,exist_ok=True);target=root/'source.mp4';record=root/'source.json';marker=root/'attempt.json'
     if record.exists():
         saved=json.loads(record.read_text('utf-8'))
@@ -68,6 +68,7 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media):
     if marker.exists():raise SectionError('previous_hd_attempt_incomplete')
     if shutil.disk_usage(root).free<3*MAX_FILE:raise SectionError('insufficient_disk_space')
     budget=sections.Budget(max_mib*MIB)
+    if progress is not None:budget.on_count=lambda n:progress(dict(phase='downloading',received_bytes=n,limit_bytes=max_mib*MIB))
     with marker.open('x',encoding='utf-8') as f:json.dump({'status':'submitted','identity':identity},f)
     try:
         with tempfile.TemporaryDirectory(dir=root,prefix='.source-') as tmp:
@@ -79,6 +80,7 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media):
                     parts={}
                     for kind,track in tracks.items():
                         path=work/(kind+'.mp4');parts[kind]=(path,track.materialize(a,b,path))
+                    if progress is not None:progress(dict(phase='preparing_source',received_bytes=budget.received,limit_bytes=max_mib*MIB))
                     preview.render(file,a,b,tracks=parts,resolution=identity['resolution'])
             info=validate_source(file,identity)
             result=dict(identity=identity,sha256=base.sha(file),media=info,network_bytes=budget.received,network_requests=budget.requests,transport='local' if local else 'hls')

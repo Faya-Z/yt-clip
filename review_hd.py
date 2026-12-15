@@ -5,6 +5,8 @@ No provider call without explicit authorization in the caller.
 from __future__ import annotations
 import hashlib,json,sys,subprocess,tempfile,os
 import presentation_v80 as v3
+import export_progress_v81 as progress
+import time
 from pathlib import Path
 import review_v73 as r
 sys.path.insert(0,str(Path(__file__).resolve().parent/'Collector_V4'))
@@ -27,7 +29,7 @@ def approved(job,page,cid,res,cap,*,verify=True):
     return root,ident,choice,saved
 
 
-def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False):
+def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False,callback=None,cancel=None):
     if consent is not True:raise ValueError('Explicit source retrieval permission required')
     root,ident,choice,saved=approved(job,page,cid,res,cap)
     subtitle_data=r.subtitle_data(root.parents[2],{'clip_id':cid},choice)
@@ -38,22 +40,63 @@ def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False):
     if local is not None and local_sha is None:raise ValueError('Local recording identity unavailable')
     if not worker:
         existing=available(job,page,cid,res,verify=True)
-        if existing and r.batch.sha(existing[0])==existing[1]['sha256']:return existing[1]
+        if existing and r.batch.sha(existing[0])==existing[1]['sha256']:
+            progress.emit(callback,'cached',percent=100);return existing[1]
     if worker:
-        p.source_cache(root,ident,cap);return None
+        last=[0.0]
+        def report(data):
+            now=time.monotonic()
+            if data['phase']!='downloading' or now-last[0]>=1:
+                print('SC_PROGRESS '+json.dumps(data),flush=True);last[0]=now
+        p.source_cache(root,ident,cap,progress=report);return None
     if local is None and not (root/'source.json').exists():
+        progress.emit(callback,'preparing_download',limit_bytes=cap*1048576)
         py=p.collect.bootstrap()
-        subprocess.run([str(py),str(Path(__file__).resolve()),str(job),page,cid,str(res),str(cap),'--worker'],check=True,timeout=900)
+        # Worker prints only structured byte counts; avoid forwarding provider URLs.
+        # Retrieval stays bounded and transactional; cancellation applies after it.
+        import queue,threading
+        q=queue.Queue();started=time.monotonic();last=started;received=0;last_heartbeat=started;phase='preparing_download'
+        with tempfile.TemporaryFile() as errors:
+            proc=subprocess.Popen([str(py),'-u',str(Path(__file__).resolve()),str(job),page,cid,str(res),str(cap),'--worker'],stdout=subprocess.PIPE,stderr=errors,text=True,encoding='utf8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            def read():
+                try:
+                    for line in proc.stdout:q.put(line)
+                finally:q.put(None)
+            t=threading.Thread(target=read,daemon=True);t.start()
+            try:
+                while True:
+                    if time.monotonic()-started>900:raise ValueError('HD source retrieval timed out')
+                    try:line=q.get(timeout=1)
+                    except queue.Empty:
+                        now=time.monotonic()
+                        if callback and now-last_heartbeat>=3:
+                            callback(dict(phase=phase,received_bytes=received,limit_bytes=cap*1048576,elapsed=round(now-started),seconds_without_progress=round(now-last)))
+                            last_heartbeat=now
+                        continue
+                    if line is None:break
+                    if line.startswith('SC_PROGRESS '):
+                        row=json.loads(line[12:]);phase=row['phase'];now=time.monotonic();n=row.get('received_bytes',received);last_heartbeat=now
+                        row.update(elapsed=round(now-started),bytes_per_second=round((n-received)/max(.1,now-last)));last=now;received=n
+                        if callback:callback(row)
+                if proc.wait(timeout=15):
+                    try:reason=r.read(root/'attempt.json').get('error','source retrieval failed')
+                    except (OSError,ValueError):reason='source retrieval failed'
+                    raise ValueError('HD source retrieval failed: '+str(reason)[:100])
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait()
+                t.join(timeout=2);proc.stdout.close()
+    if cancel is not None and cancel.is_set():raise progress.Cancelled('Export cancelled; saved approval retained.')
     source,meta=p.source_cache(root,ident,cap,local=local)
+    progress.emit(callback,'source_ready',received_bytes=meta.get('network_bytes',0),limit_bytes=cap*1048576)
     text=choice['caption'] if choice['overlay'] else ''
     if choice.get('style')=='v3':
         name=v3.variant(choice,subtitle_data);dest=root/name
         with tempfile.TemporaryDirectory(dir=root,prefix='.v3-') as d:
             work=Path(d);stage=work/'result';stage.mkdir();file=stage/'video.mp4'
-            design=v3.render(source,file,work,choice,subtitle_data,meta['media'],choice['start_ms'],res)
+            design=v3.render(source,file,work,choice,subtitle_data,meta['media'],choice['start_ms'],res,callback=callback,cancel=cancel)
             media=r.batch.probe(file)
             if abs(media['duration']-design['duration'])>.25 or not media['audio'] or (media['width'],media['height'])!=(res,round(res*16/9)):raise ValueError('V3 HD export media mismatch')
-            subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(file),'-f','null','-'],check=True,timeout=600)
+            progress.verify(file,design['duration'],callback=callback,cancel=cancel)
             result=dict(identity=ident,variant=name,source_sha256=meta['sha256'],sha256=r.batch.sha(file),bytes=file.stat().st_size,media=media,presentation=design,overlay=design['overlay'],subtitles=dict(track=subtitle_data['track'],cues=len(subtitle_data['cues'])) if subtitle_data else None,file='video.mp4')
             r.cloud.atomic_json(stage/'export.json',result);os.rename(stage,dest)
         return result

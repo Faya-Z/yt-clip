@@ -272,3 +272,9 @@ Excellent; 22.02s; timing: good; 0/5 usable.
 - 5. [−] Michael Jackson and Johnny Appleseed are apparently the same person 😭
 
 Next development: refine captions and first-option ranking using this benchmark; preserve V7.9 selection; make small context-dependent ending improvements during agreed editing work; implement approved V3 presentation according to roadmap. Fresh blind validation still required. Do not use more live allowance just to analyse this saved job.
+
+## V8.1 user-confirmed workflow additions (15 December 2026)
+- Too many settings/buttons; approved production defaults should be automatic and technical overrides hidden. Preserve good start/end nudge controls; defer cosmetic UI polish until core work is complete.
+- Use genuine 1080p selected HD export as normal default; one initial explicit authorization for future approved intervals, keep 192 MiB ceiling unchanged. No full replay download or extra AI request. Do not silently degrade quality.
+- One-click approve, retrieve, render, verify and save; show live progress beneath the clip, not only Activity. Show real received bytes/rate, actual FFmpeg timestamps/percent/speed, stage ETA where meaningful, verification/saving/completion and errors. Avoid fake progress and repeated buttons. Auto-save to job Exports folder; preserve approvals/source on cancellation or failure.
+- User's 41.51-second 1080p60 export succeeded (31.95 MB), but took >10 min. Export speed is a justified bottleneck, not an invitation to spend another cycle on marginal credit savings. Maintain approved V3 visuals and source FPS; investigate software threading and hardware encoding only with actual verification. Preserve the 23 approved caption examples (the original 13 primary) and exact matched negative examples above; fresh V8 creative validation remains pending.

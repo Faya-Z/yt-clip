@@ -143,3 +143,15 @@
 !/test_editorial_v79.py
 !/StreamCut-editorial-specification.md
 !/StreamCut-development-checkpoint.md
+
+!/caption_calibration_v80.py
+!/edit_ranges_v80.py
+!/editorial_policy_v80.py
+!/feedback_v80.py
+!/presentation_v80.py
+!/test_v80.py
+!/test_browser_review_v80.py
+!/StreamCut-v7.9-Halloween-benchmark.json
+!/export_progress_v81.py
+!/export_workflow_v81.py
+!/test_v81.py

@@ -12,6 +12,8 @@ import storage_v65 as storage
 import review_v73 as human
 import review_hd as hd
 import feedback_v80 as feedback
+import export_workflow_v81 as workflow
+import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
 from Collector_V4 import subtitles_v66 as subtitles
@@ -206,6 +208,25 @@ class Controller:
                     if action=='save':return human.save(job,page,cid,data)
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
+    def approve_export(self,jid,page,cid,data):
+        job=self.path(jid)
+        if not isinstance(data,dict) or not isinstance(data.get('review'),dict):raise UserError('Invalid approval')
+        with self.lock:
+            if self.run and self.run['running'] or self.auth_action:raise UserError('Wait for the current operation.')
+            if not workflow.authorized(self.root) and data.get('consent') is not True:raise UserError('Authorize selected HD retrieval first.')
+            if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
+            try:
+                with runner.locked(job):
+                    human.save(job,page,cid,data['review']|{'status':'approved'})
+                    hd.approved(job,page,cid,1080,workflow.CAP)
+            except runner.Pause:raise UserError('Job is already running.') from None
+            if data.get('consent') is True:workflow.set_authorized(self.root,True)
+            return self.start_local_export(jid,page,cid,dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True))
+    def cancel_export(self):
+        with self.lock:
+            if not self.run or not self.run['running'] or self.run.get('kind')!='export' or not self.run.get('clip_id'):raise UserError('No active reviewed export.')
+            if self.run.get('phase') not in ('rendering','verifying'):raise UserError('Cancellation is available during rendering or verification; source retrieval must finish safely.')
+            self.export_cancel.set();return {'cancel_requested':True}
     def start_local_export(self,jid,page,cid,options=None):
         job=self.path(jid)
         with self.lock:
@@ -221,18 +242,36 @@ class Controller:
                 if options.get('consent') is not True:raise UserError('Confirm permission for the selected HD source interval.')
                 if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Local-recording jobs require original HD media; no automatic remote substitution.')
                 hd.approved(job,page,cid,res,cap)
-            self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='')
+            self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=res,phase='starting',progress={})
+            self.export_cancel=threading.Event()
             self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
             # Exports do not accept pause, but server close uses this marker.
             temp=tempfile.TemporaryDirectory(prefix='streamcut-local-export-');self.pause_path=Path(temp.name)/'pause'
+            def report(row):
+                with self.lock:
+                    old=self.run.get('progress',{});self.run.update(phase=row['phase'],progress=row)
+                    if old.get('phase')!=row['phase'] or row.get('percent',0)//10!=old.get('percent',0)//10 or row.get('received_bytes',0)//(8*1048576)!=old.get('received_bytes',0)//(8*1048576):
+                        self.log(row['phase'].replace('_',' ').capitalize()+(' · '+str(row['percent'])+'%' if 'percent' in row else '')+(' · '+str(round(row['received_bytes']/1048576,1))+' MiB received' if 'received_bytes' in row else '')+'\n')
             def work():
                 code=1
                 try:
                     with runner.locked(job):
-                        if res==360:human.render_local(job,page,cid)
-                        else:hd.render(job,page,cid,res,cap,consent=True)
-                    self.log('Approved export verified.');code=0
-                except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,runner.Pause) as exc:self.log('Local review export stopped: '+type(exc).__name__+' · check retained footage and settings.')
+                        if res==360:human.render_local(job,page,cid,callback=report,cancel=self.export_cancel)
+                        else:hd.render(job,page,cid,res,cap,consent=True,callback=report,cancel=self.export_cancel)
+                        if options.get('auto_save') is True and res!=360:
+                            report(dict(phase='saving'))
+                            found=hd.available(job,page,cid,res,verify=True)
+                            if not found:raise ValueError('Verified export not found for automatic saving')
+                            file=workflow.save_copy(job,page,cid,res,*found)
+                            with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size)
+                    report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n');code=0
+                except export_progress.Cancelled:
+                    report(dict(phase='cancelled'));self.log('Export cancelled. Saved approval and reusable source retained.\n')
+                except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,runner.Pause) as exc:
+                    detail=str(exc)[:300] if isinstance(exc,ValueError) else type(exc).__name__
+                    detail=re.sub(r'https?://[^\s]+','[URL omitted]',detail)
+                    with self.lock:self.run['error']=detail
+                    report(dict(phase='failed'));self.log('Export stopped: '+detail)
                 finally:
                     with self.lock:
                         self.run.update(running=False,exit_code=code,ended=int(time.time()));temp.cleanup()
@@ -330,7 +369,7 @@ class Controller:
                 jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
-        return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None)
+        return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None,hd_authorized=workflow.authorized(self.root))
 
 
 def create_app(controller,host,token):
@@ -410,6 +449,16 @@ def create_app(controller,host,token):
     @app.get('/api/jobs/{jid}/feedback')
     def feedback_bundle(jid:str):
         return feedback.bundle(controller.path(jid))
+    @app.post('/api/export-preference')
+    def export_preference(data:dict):
+        try:return {'hd_authorized':workflow.set_authorized(controller.root,data.get('enabled'))}
+        except (ValueError,OSError,TypeError):raise UserError('Invalid export preference') from None
+    @app.post('/api/export-cancel')
+    def cancel_export():return controller.cancel_export()
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/approve-export')
+    def approve_export(jid:str,page:str,cid:str,data:dict):
+        try:return controller.approve_export(jid,page,cid,data)
+        except (ValueError,OSError,KeyError,TypeError) as exc:raise UserError(str(exc)[:300] if isinstance(exc,ValueError) else 'Could not approve export.') from None
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/export')
     def start_local_export(jid:str,page:str,cid:str,data:dict):
         try:return controller.start_local_export(jid,page,cid,data)
