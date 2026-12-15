@@ -8,7 +8,24 @@ import cloud_editor as cloud
 import caption_workflow_v49 as captions
 import reviewed_batch as render
 
-PROMPT='''You are an expert TikTok clip editor. Use sampled actual video frames, independent subtitle clocks, and audio features as imperfect evidence, not as proof you watched or listened to the video. Identify a specific event, actual payoff and natural opening/ending. Reject ordinary or weak events; use insufficient_evidence where the payoff cannot be established. No fixed clip count. Use source seconds, not local offsets. Return ONLY JSON: {"schema":1,"video_id":"...","plan_sha256":"...","section":"section_01","decisions":[{"clip_id":"c001","outcome":"propose","reason":"...","title":"...","event_anchor":"...","start":0,"hook":0,"payoff":0,"end":0,"frame_refs":[0],"caption_pool":{"schema":1,"clip_id":"c001","event_anchor":"...","pool":["20 to 30 actual caption ideas"],"selected":[{"index":0,"reason":"why it works"}],"editorial_review":"proposed"}}]}. Exactly one decision per item. Other allowed outcomes are reject and insufficient_evidence: supply clip_id, outcome, reason only. Require a clearly supported hook and payoff. Do not invent speech, events, identities or outcomes. Do not treat a weak clip as good to rescue a joke. For each proposed edit optionally include framing={"mode":"fit" or "crop","x":50,"y":50,"reason":"why the entire visual event fits","frame_refs":[0]}. Fit preserves the entire source on a 9:16 canvas and is the safe default for group action, fast moving people, scene changes, or uncertainty. Recommend static crop ONLY when the central action, reactions, and key objects all fit the narrow 9:16 region across the sampled cut. x and y are crop offset percentages (0=left/top, 100=right/bottom, 50=center), not a face coordinate. Never claim dynamic tracking or guaranteed coverage between frames. Cite representative frames across the edit. '''+captions.POLICY
+LEGACY_PROMPT='''You are an expert TikTok clip editor. Use sampled actual video frames, independent subtitle clocks, and audio features as imperfect evidence, not as proof you watched or listened to the video. Identify a specific event, actual payoff and natural opening/ending. Reject ordinary or weak events; use insufficient_evidence where the payoff cannot be established. No fixed clip count. Use source seconds, not local offsets. Return ONLY JSON: {"schema":1,"video_id":"...","plan_sha256":"...","section":"section_01","decisions":[{"clip_id":"c001","outcome":"propose","reason":"...","title":"...","event_anchor":"...","start":0,"hook":0,"payoff":0,"end":0,"frame_refs":[0],"caption_pool":{"schema":1,"clip_id":"c001","event_anchor":"...","pool":["20 to 30 actual caption ideas"],"selected":[{"index":0,"reason":"why it works"}],"editorial_review":"proposed"}}]}. Exactly one decision per item. Other allowed outcomes are reject and insufficient_evidence: supply clip_id, outcome, reason only. Require a clearly supported hook and payoff. Do not invent speech, events, identities or outcomes. Do not treat a weak clip as good to rescue a joke. For each proposed edit optionally include framing={"mode":"fit" or "crop","x":50,"y":50,"reason":"why the entire visual event fits","frame_refs":[0]}. Fit preserves the entire source on a 9:16 canvas and is the safe default for group action, fast moving people, scene changes, or uncertainty. Recommend static crop ONLY when the central action, reactions, and key objects all fit the narrow 9:16 region across the sampled cut. x and y are crop offset percentages (0=left/top, 100=right/bottom, 50=center), not a face coordinate. Never claim dynamic tracking or guaranteed coverage between frames. Cite representative frames across the edit. '''+captions.POLICY
+
+# Bind the envelope locally to the actual request. The model need only return
+# clip IDs, anchors and decisions, not a plan hash or redundant caption identity.
+PROMPT="""You are an expert TikTok clip editor. Review the actual sampled frames, timed source captions and local audio features. These are imperfect evidence; do not claim continuous viewing or listening. Decide every item ID exactly once, even if rejected. Return only JSON {"decisions":[{"clip_id":"c0000","outcome":"propose","reason":"...","title":"...","event_anchor":"...","start":0,"hook":0,"payoff":0,"end":0,"frame_refs":[0],"caption_pool":{"pool":["20 to 30 actual caption ideas"],"selected":[{"index":0,"reason":"why it works"}]}}]}. For reject or insufficient_evidence return only clip_id, outcome, reason. Do not copy video ID, plan hash, section name or caption identity. All times are ABSOLUTE SOURCE SECONDS. For a proposed cut, preserve the actual setup, payoff and immediate reaction; avoid cutting mid-sentence or before the reaction settles, use a natural ending without padding. Keep 8–90 seconds, preferably as short as the complete event allows. The cut must overlap the proposed item interval, not an unrelated event in another part of the section. Cite actual sampled frame IDs within the cut. No invented dialogue, identity, result or joke premise. No fixed clip count. If an exciting payoff cannot be established, reject or mark insufficient evidence. Optional framing advice: {"mode":"fit" or "crop","x":50,"y":50,"reason":"...","frame_refs":[0]} as a framing field. Fit is the default; crop only if all crucial action stays visible, and cite representative frames. Check item IDs and five distinct caption indices before finishing. """+captions.POLICY
+
+
+def decode(raw,m,e):
+    try:r=json.loads(raw)
+    except ValueError:raise cloud.CloudError('Invalid JSON. No retry or saved decision.') from None
+    if isinstance(r,dict) and set(r)=={'decisions'} and isinstance(r['decisions'],list):
+        for d in r['decisions']:
+            if not isinstance(d,dict):continue
+            cp=d.get('caption_pool')
+            if isinstance(cp,dict) and set(cp)=={'pool','selected'}:
+                d['caption_pool']=dict(schema=1,clip_id=d.get('clip_id'),event_anchor=d.get('event_anchor'),editorial_review='proposed',**cp)
+        r=dict(schema=1,video_id=m['video_id'],plan_sha256=m['plan_sha256'],section=e['name'],decisions=r['decisions'])
+    return r
 
 def load(p):return json.loads(Path(p).read_text('utf-8-sig'))
 def valid_time(v):return type(v) in (int,float) and math.isfinite(v)
@@ -25,16 +42,20 @@ def framing_hint(value,frames,a,b):
 
 def validate(manifest,evidence,response):
     if not isinstance(response,dict) or response.get('schema')!=1 or response.get('video_id')!=manifest['video_id'] or response.get('plan_sha256')!=manifest['plan_sha256'] or response.get('section')!=evidence['name']:raise ValueError('Edit response identity mismatch')
-    rows=response.get('decisions');items={x['clip_id'] for x in evidence['items']};seen=set();cuts=[];rejects=[]
+    rows=response.get('decisions');items={x['clip_id']:x for x in evidence['items']};seen=set();cuts=[];rejects=[]
     if not isinstance(rows,list):raise ValueError('Missing decisions')
     frames={x['id']:x['time'] for x in evidence['frames']}
     for d in rows:
+        if not isinstance(d,dict):raise ValueError('Invalid edit decision')
         cid=d.get('clip_id');out=d.get('outcome')
+        if not isinstance(cid,str):raise ValueError('Invalid edit decision')
         if cid not in items or cid in seen or out not in ('propose','reject','insufficient_evidence') or not text(d.get('reason')):raise ValueError('Invalid edit decision')
         seen.add(cid)
         if out!='propose':rejects.append(dict(clip_id=cid,reason=d['reason'],outcome=out));continue
         a,h,p,b=(d.get(k) for k in ('start','hook','payoff','end'))
-        if not all(map(valid_time,(a,h,p,b))) or not evidence['source_start']<=a<=h<=p<=b<=evidence['source_end'] or not 1<=b-a<=90:raise ValueError('Invalid edit bounds')
+        if not all(map(valid_time,(a,h,p,b))) or not evidence['source_start']<=a<=h<=p<=b<=evidence['source_end'] or not 8<=b-a<=90:raise ValueError('Invalid edit bounds')
+        item=items[cid]
+        if 'start' in item and 'end' in item and not max(a,item['start'])<min(b,item['end']):raise ValueError('Edit outside candidate interval')
         if not text(d.get('title'),160) or not text(d.get('event_anchor')):raise ValueError('Missing editorial anchor')
         refs=d.get('frame_refs')
         if not isinstance(refs,list) or not refs or any(type(i) is not int or i not in frames or not a-2<=frames[i]<=b+2 for i in refs):raise ValueError('Invalid frame references')
@@ -44,7 +65,7 @@ def validate(manifest,evidence,response):
         cuts.append(dict(clip_id=cid,start=a,end=b,title=d['title'],event_anchor=d['event_anchor'],moment_rating='approved',moment_rating_source='model_proposal_not_user_rating',edit_approval='pending',caption_approval='pending',captions=checked['captions'],caption_pool_sha256=checked['pool_sha256'],hook=h,payoff=p,frame_refs=refs))
         hint=framing_hint(d.get('framing'),frames,a,b)
         if hint is not None:cuts[-1]['framing']=hint
-    if seen!=items:raise ValueError('Incomplete edit decisions')
+    if seen!=set(items):raise ValueError('Incomplete edit decisions')
     return cuts,rejects
 
 def scope(root):
@@ -84,24 +105,46 @@ def evidence_fingerprint(root,e):
         out[name]=render.sha(f)
     return out
 
+def has_pending(root,model,request):
+    if not request.recoverable:return False
+    m,rows=scope(root)
+    for _,e in rows:
+        identity={'video_id':m['video_id'],'plan_sha256':m['plan_sha256']};parts=image_content(root,e);parts.insert(0,dict(type='input_text',text=json.dumps(identity)))
+        if any(request.has_pending(model,parts,prompt) for prompt in (LEGACY_PROMPT,PROMPT)):return True
+    return False
+
 def review(root,session,model,max_requests,request=cloud.respond):
     if type(max_requests) is not int or not 1<=max_requests<=6:raise ValueError('Explicit request cap 1–6 required')
     root=Path(root);m,rows=scope(root);out=root/'cloud_responses';out.mkdir(exist_ok=True);made=0
     for r,e in rows:
         dest=out/(r['name']+'.json');fp=evidence_fingerprint(root,e)
-        if dest.exists():
+        if dest.exists() and not getattr(request,'recoverable',False):
             prior=load(dest)
             if prior['fingerprint']!=fp:raise ValueError('Previously reviewed evidence changed')
             validate(m,e,prior['response']);continue
-        if made>=max_requests:break
         identity={'video_id':m['video_id'],'plan_sha256':m['plan_sha256']};parts=image_content(root,e);parts.insert(0,dict(type='input_text',text=json.dumps(identity)))
+        prompt=PROMPT
+        pending=False
+        if hasattr(request,'has_pending'):
+            if request.has_pending(model,parts,LEGACY_PROMPT):prompt=LEGACY_PROMPT;pending=True
+            elif request.has_pending(model,parts,PROMPT):pending=True
+        if dest.exists():
+            prior=load(dest)
+            if prior['fingerprint']!=fp:raise ValueError('Previously reviewed evidence changed')
+            validate(m,e,prior['response'])
+            if not pending:continue
+        if made>=max_requests:break
+        if hasattr(request,'recoverable') and request.recoverable and not pending:continue
         def commit(raw):
-            try:response=json.loads(raw)
-            except ValueError:raise cloud.CloudError('Invalid JSON. No retry or saved decision.') from None
-            validate(m,e,response);cloud.atomic_json(dest,dict(model=model,provider='ChatGPT plan',fingerprint=fp,response=response))
-        if hasattr(request,'editorial'):request.editorial(session,model,parts,PROMPT,commit)
-        else:commit(request(session,model,parts,PROMPT))
+            response=decode(raw,m,e);validate(m,e,response)
+            value=dict(model=model,provider='ChatGPT plan',fingerprint=fp,response=response)
+            if dest.exists():
+                if load(dest)!=value:raise ValueError('Saved identity differs')
+            else:cloud.atomic_json(dest,value)
+        if hasattr(request,'editorial'):request.editorial(session,model,parts,prompt,commit)
+        else:commit(request(session,model,parts,prompt))
         made+=1
+    if hasattr(request,'recoverable') and request.recoverable:raise cloud.CloudError('Saved editing response cannot be matched. No new request sent.')
     return finish(root,allow_partial=True)
 
 def finish(root,allow_partial=False):
@@ -119,5 +162,5 @@ def finish(root,allow_partial=False):
     path=root/'Proposed_Edits.json'
     doc=dict(schema=1,video_id=m['video_id'],plan_sha256=m['plan_sha256'],cuts=cuts,rejected=rejected,provenance='cloud editorial proposals from sampled frames and transcript; no user approval')
     if path.exists() and load(path)!=doc:raise ValueError('Existing final decisions differ')
-    cloud.atomic_json(path,doc)
+    if not path.exists():cloud.atomic_json(path,doc)
     return dict(reviewed_sections=seen,total_sections=len(rows),status='proposed',proposed_clips=len(cuts),decisions=str(path))

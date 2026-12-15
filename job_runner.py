@@ -4,6 +4,7 @@ import argparse, contextlib, hashlib, html, json, os, re, shutil, subprocess, sy
 from pathlib import Path
 import pipeline as p
 import discovery_v69 as discovery
+import candidate_rank as rank
 import cloud_editor as cloud
 import account_store
 import edit_job as edit
@@ -21,7 +22,7 @@ EDITORIAL_ERRORS=frozenset({
     'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
     'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
     'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
-    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs'
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval'
 })
 def editorial_error(exc):
     if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
@@ -93,8 +94,23 @@ class RequestBudget:
             r=read(f);i=len(self.entries)+1
             if f.name!=f'{i:06}.json' or r['attempt']!=i or r['status'] not in ('submitted','received','failed','interrupted'):raise ValueError('Invalid request journal')
             self.entries.append(r)
+        # A response receipt is written before updating the attempt journal. If
+        # Windows denied that final journal write, reconcile the exact attempt
+        # and checksum from disk, without making another provider request.
+        for f in sorted((self.root/'pending').glob('*.json')):
+            r=read(f)
+            if 'attempt' not in r:continue  # V6.9 and earlier receipts
+            i=r.get('attempt');raw=r.get('raw');key=r.get('request_sha256');checksum=r.get('response_sha256');usage=r.get('usage',{})
+            if not valid_int(i,1,len(self.entries)) or not isinstance(raw,str) or not isinstance(key,str) or f.name!=key+'.json' or hashlib.sha256(raw.encode()).hexdigest()!=checksum or not isinstance(usage,dict) or any(k not in ('input_tokens','output_tokens','total_tokens') or type(v) is not int or v<0 for k,v in usage.items()):raise ValueError('Pending response identity mismatch')
+            row=self.entries[i-1]
+            if row['request_sha256']!=key or row['status'] not in ('submitted','received') or (row.get('response_sha256') and row['response_sha256']!=checksum):raise ValueError('Pending response identity mismatch')
+            if row['status']=='submitted':
+                row.update(status='received',response_sha256=checksum,usage=usage);write(self.root/f'{i:06}.json',row)
+            if row.get('editorial_committed') is True:cloud.retry_file_lock(f.unlink,missing_ok=True)
     @property
-    def remaining(self):return 0 if self.stop_path and self.stop_path.exists() else max(0,min(self.limit-self.used,self.total_limit-len(self.entries)))
+    def paused(self):return bool(self.stop_path and self.stop_path.exists())
+    @property
+    def remaining(self):return 0 if self.paused else max(0,min(self.limit-self.used,self.total_limit-len(self.entries)))
     @property
     def recoverable(self):
         # Only exact request-bound pending records can actually be committed by editorial().
@@ -102,7 +118,7 @@ class RequestBudget:
         return not (self.stop_path and self.stop_path.exists()) and any((self.root/'pending').glob('*.json'))
     def summary(self):
         return dict(run_attempts=self.used,job_attempts=len(self.entries),remaining_this_run=self.remaining,job_attempt_cap=self.total_limit,reported_tokens={k:sum(r.get('usage',{}).get(k,0) for r in self.entries) for k in ('input_tokens','output_tokens','total_tokens')},usage_records=sum(bool(r.get('usage')) for r in self.entries))
-    def __call__(self,session,model,content,instructions):
+    def __call__(self,session,model,content,instructions,*,receipt=None):
         if not self.remaining:raise Pause('Request cap reached.')
         i=len(self.entries)+1;dest=self.root/f'{i:06}.json'
         payload=dict(model=model,content=content,instructions=instructions)
@@ -110,12 +126,14 @@ class RequestBudget:
         if dest.exists():raise ValueError('Attempt exists')
         write(dest,row);self.entries.append(row);self.used+=1
         def usage(d):
-            row['usage']={k:v for k,v in d.items() if k in ('input_tokens','output_tokens','total_tokens') and type(v) is int and v>=0};write(dest,row)
+            row['usage']={k:v for k,v in d.items() if k in ('input_tokens','output_tokens','total_tokens') and type(v) is int and v>=0}
         try:
             raw=self.request(session,model,content,instructions,usage_observer=usage)
-            row.update(status='received',response_sha256=hashlib.sha256(raw.encode()).hexdigest());write(dest,row);return raw
         except BaseException as exc:
             row.update(status='interrupted' if isinstance(exc,KeyboardInterrupt) else 'failed',error_category=type(exc).__name__);write(dest,row);raise
+        checksum=hashlib.sha256(raw.encode()).hexdigest()
+        if receipt is not None:write(receipt,dict(attempt=i,request_sha256=row['request_sha256'],response_sha256=checksum,usage=row.get('usage',{}),raw=raw))
+        row.update(status='received',response_sha256=checksum);write(dest,row);return raw
     def has_pending(self,model,content,instructions):
         key=fingerprint(dict(model=model,content=content,instructions=instructions))
         return (self.root/'pending'/f'{key}.json').is_file()
@@ -130,8 +148,8 @@ class RequestBudget:
             if record.get('request_sha256')!=key or not any(r.get('request_sha256')==key and r.get('status')=='received' and r.get('response_sha256')==checksum for r in self.entries):raise ValueError('Pending response identity mismatch')
             emit('Recovered a previously received response; no new cloud request.')
         else:
-            raw=self(session,model,content,instructions)
-            write(dest,dict(request_sha256=key,raw=raw))
+            if self.recoverable:raise Pause('A saved response belongs to a different step. No new cloud request sent.')
+            raw=self(session,model,content,instructions,receipt=dest)
         try:commit(raw)
         except (ValueError,cloud.CloudError,KeyError,TypeError) as exc:
             # Keep rejected output locally for diagnosis, not as a valid decision.
@@ -142,7 +160,11 @@ class RequestBudget:
             write(self.root/'rejected'/f'{attempt:06}.json',dict(attempt=attempt,request_sha256=key,response_sha256=checksum,reason=detail,raw=raw))
             cloud.retry_file_lock(dest.unlink,missing_ok=True)
             raise EditorialRejected('Editorial response rejected: '+detail+'. Saved in requests/rejected; no automatic retry.') from None
-        # On disk I/O failure or interruption the verified response remains recoverable.
+        # Mark the exact receipt committed before deleting it. A crash during
+        # cleanup will be reconciled on restart without a duplicate request.
+        checksum=hashlib.sha256(raw.encode()).hexdigest()
+        row=next(r for r in reversed(self.entries) if r.get('request_sha256')==key and r.get('response_sha256')==checksum and r.get('status')=='received')
+        row['editorial_committed']=True;write(self.root/f'{row["attempt"]:06}.json',row)
         cloud.retry_file_lock(dest.unlink,missing_ok=True)
 
 
@@ -158,14 +180,15 @@ def model_for(session,requested=None):
         raise Pause('Cannot uniquely match GPT-6.3 Astra; choose an explicit advertised model slug.')
     return chosen[0]['slug']
 
-def plan_pages(m,ledger,max_seconds,local=False):
+def plan_pages(m,ledger,max_seconds,local=False,order=None):
     """Distinct event hypotheses, paginated; budget omissions not rejections."""
     p.v43.assert_identity(m,'package_id');p.v43.assert_identity(ledger,'ledger_id')
     if not ledger['review_complete'] or ledger['package_id']!=m['package_id'] or ledger['video_id']!=m['video_id']:raise ValueError('Incomplete discovery')
     if not valid_int(max_seconds,60,3600):raise ValueError('Invalid media cap')
     dur=m['duration'];cap=max_seconds if local else min(max_seconds,dur*.89)
     chosen=[];deferred=[];dupes=[];pages=[];current=[];total=0;page_seconds=0
-    for i,e in sorted(enumerate(ledger['events']),key=lambda x:(x[1]['priority']!='high',x[1]['event_time'],x[0])):
+    ranked=sorted(enumerate(ledger['events']),key=lambda x:(x[1]['priority']!='high',x[1]['event_time'],x[0])) if order is None else [(i,ledger['events'][i]) for i in rank.validate({'order':order},len(ledger['events']))]
+    for i,e in ranked:
         a,b,t=(e[k] for k in ('start','end','event_time'))
         if not all(p.v43.number(x) for x in (a,b,t)) or not 0<=a<=t<b<=dur or not 8<=b-a<=90:raise ValueError('Invalid event')
         if any(abs(t-x['event_time'])<8 or min(b,x['end'])-max(a,x['start'])>.65*min(b-a,x['end']-x['start']) for x in chosen):dupes.append(i);continue
@@ -281,8 +304,20 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
         emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
         while not progress['review_complete'] or (job/'active_discovery_v68.json').exists() or (job/discovery.MARKER).exists():
             if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
+            before=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
             progress=discovery.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
-        emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets));pages=plan_pages(m,ledger,max_seconds,local is not None)
+            after=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
+            if before==after:raise Pause('Discovery made no progress. Check saved response and request budget.')
+        emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets))
+        if (root/'media_pages.json').exists():
+            # Preserve immutable plans created by older releases. Reproduce them
+            # before accepting, never silently change the planned source ranges.
+            prior=read(root/'media_pages.json');order=rank.order(root,m,ledger,session,model,budget) if (root/'candidate_ranking.json').exists() else None
+            pages=plan_pages(m,ledger,max_seconds,local is not None,order)
+            if prior!=pages:raise ValueError('Saved media plan differs')
+        else:
+            if len(ledger['events'])>1 and not budget.remaining and not budget.recoverable and not (root/'candidate_ranking.json').exists():raise Pause('Discovery complete. Request cap reached before global candidate ranking.')
+            order=rank.order(root,m,ledger,session,model,budget);pages=plan_pages(m,ledger,max_seconds,local is not None,order)
         bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
         if not pages['pages']:
             summary['status']='media_budget_deferred' if pages['deferred'] else 'no_media_candidates';return summary
@@ -291,13 +326,15 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
             with zipfile.ZipFile(signals) as z:
                 if 'signals.json' not in z.namelist():signals=None
         for i,plan in enumerate(pages['pages'],1):
+            if budget.paused:raise Pause('Pause requested before next media step.')
             page=root/f'page_{i:03}'
             if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
             emit(f'Media and editing {i}/{len(pages["pages"])}')
             emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
-            while edit.finish(evidence,allow_partial=True)['status']!='proposed':
+            while edit.finish(evidence,allow_partial=True)['status']!='proposed' or edit.has_pending(evidence,model,budget):
                 if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
                 edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+            if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
             emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
         summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
     except EditorialRejected as exc:
@@ -327,7 +364,7 @@ def main():
             emit('Job: '+str(root));emit('Stage: Preparing saved evidence' if (root/'source.zip').is_file() else 'Stage: Collecting evidence');job=prepare_source(root,vid,bundle);emit(json.dumps(p.progress(job),indent=2))
             if a.prepare_only:return 0
             budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file)
-            if not budget.remaining and not budget.recoverable:raise Pause('Job request cap reached or pause requested; no sign-in.')
+            if budget.paused or (not budget.remaining and not budget.recoverable and not (root/'settings.json').exists()):raise Pause('Job request cap reached or pause requested; no sign-in.')
             emit(f'At most {budget.remaining} cloud attempts this run. Actual plan usage varies. No paid API fallback. Keep extra credit use disabled in ChatGPT Settings > Usage.\nOnly analyze authorized media; text and still frames will be sent to OpenAI.')
             if input('Use your ChatGPT plan? Type YES: ')!='YES':return 0
             with cloud_session(saved=a.saved_account) as session:
