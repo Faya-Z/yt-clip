@@ -1,4 +1,14 @@
-# StreamCut V7.1 — end-to-end acceptance release
+# StreamCut V7.2 development — adaptive continuation
+
+**Development branch only; do not install for a live acceptance test until reviewed.** The stable update branch remains V7.1.
+
+## Adaptive continuation (opt-in during development)
+
+The existing initial footage limit and immutable `media_pages.json` remain unchanged. A separate additional footage ceiling (0 disables, or 60–3600 seconds) is cumulative across adaptive resumes and includes verification handles. `Continue candidates` is available for completed jobs with deferred hypotheses. Screening uses the saved global ranking in groups of at most 20, requires an explicit outcome for each candidate, and preserves individually valid decisions if a response is incomplete. Only review-worthy leads are scheduled; the model may tighten windows inside the original hypothesis. Each new page is journaled before media collection, so increasing the ceiling extends rather than replaces prior work. Budget exhaustion pauses; candidates screened for now, duplicate hypotheses and candidates over budget are distinct categories, not proven rejections. No fixed number of clips; no automatic increase in media or request limits.
+
+The initial implementation retains the legacy initial plan and adds screened continuation. Fully adaptive initial planning, feedback-driven re-ranking after actual footage review, editorial compression and final quality checking, caption/overlay research and the integrated approval/trim workflow remain follow-up work. No new live model or media requests were made in development. The completed-job regression fixture preserves the two existing previews, adds four reference previews from previously saved media with simulated editorial decisions, and checks no repeated requests or media processing on reopening. User data and fixtures remain local.
+
+## V7.1 — end-to-end acceptance release
 
 Launch with `Start_StreamCut.bat` in the existing installation. The dedicated `streamcut-web` branch is updated automatically, with tracked local source changes backed up in a local-only Git stash. Do not rerun the source-seed setup on an existing installation.
 

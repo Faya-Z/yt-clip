@@ -70,6 +70,22 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.client.get(f'/media/{VID}/page_001/c0000.mp4').status_code,404)
     def test_completed_resume_refused(self):
         fixture_job(self.root,'previews_ready');self.assertEqual(self.post('/api/start',self.payload(job_id=VID)).status_code,400)
+    def test_adaptive_continuation_is_explicit_and_preserves_base_cap(self):
+        job=fixture_job(self.root,'previews_ready_with_deferred_leads')
+        write_json(job/'status.json',{'status':'previews_ready_with_deferred_leads','deferred_events':3})
+        write_json(job/'media_pages.json',{'deferred':[1,2,3]})
+        self.assertEqual(self.post('/api/start',self.payload(job_id=VID)).status_code,400)
+        for bad in (True,59,3601,'480'):
+            self.assertEqual(self.post('/api/start',self.payload(job_id=VID,adaptive_seconds=bad)).status_code,400)
+        self.assertEqual(self.post('/api/start',self.payload(job_id=VID,adaptive_seconds=480,seconds=600)).status_code,400)
+        with patch.object(self.c,'_execute') as execute:
+            r=self.post('/api/start',self.payload(job_id=VID,adaptive_seconds=480));self.assertEqual(r.status_code,200,r.text);self.c.worker.join(5)
+            args=execute.call_args.args[0];self.assertEqual(args[args.index('--adaptive-seconds')+1],'480');self.assertEqual(args[args.index('--max-seconds')+1],'540')
+            self.c.run['running']=False
+        write_json(job/'adaptive_limit.json',{'schema':1,'additional_seconds':480})
+        write_json(job/'status.json',{'status':'paused','adaptive_seconds':480,'adaptive_seconds_committed':200})
+        self.assertEqual(self.post('/api/start',self.payload(job_id=VID)).status_code,400)
+        self.assertEqual(self.post('/api/start',self.payload(job_id=VID,adaptive_seconds=150)).status_code,400)
     def test_resume_settings(self):
         fixture_job(self.root);self.assertEqual(self.post('/api/start',self.payload(job_id=VID,seconds=600)).status_code,400)
         self.assertEqual(self.post('/api/start',self.payload(job_id=VID,model='different')).status_code,400)
