@@ -26,14 +26,29 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 OPENER=build_opener(NoRedirect())
 
+def retry_file_lock(operation,*args,**kwargs):
+    # Windows can briefly deny replacement while a reader or scanner holds a
+    # handle. Retry only local sharing/access errors, never a cloud request.
+    delays=(0.05,0.10,0.20,0.40,0.80,1.00)
+    for delay in (*delays,None):
+        try:return operation(*args,**kwargs)
+        except PermissionError as exc:
+            if delay is None or getattr(exc,'winerror',None) not in (5,32,33):raise
+            time.sleep(delay)
+
+
 def atomic_json(path,obj):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix='.tmp-',dir=path.parent)
     try:
         with os.fdopen(fd,'w',encoding='utf-8') as f:json.dump(obj,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,path)
-    finally:
-        if os.path.exists(tmp):os.unlink(tmp)
+        retry_file_lock(os.replace,tmp,path)
+    except BaseException:
+        # A cleanup failure must not hide the original failure or overwrite
+        # the old checkpoint. Temporary files are not considered checkpoints.
+        try:retry_file_lock(Path(tmp).unlink,missing_ok=True)
+        except OSError:pass
+        raise
 
 def read_json(path):return json.loads(Path(path).read_text('utf-8'))
 

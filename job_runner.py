@@ -29,6 +29,14 @@ def editorial_error(exc):
 
 
 def emit(s):print(s,flush=True)
+
+def permission_detail(exc):
+    path=getattr(exc,'filename2',None) or getattr(exc,'filename',None)
+    name=Path(os.fsdecode(path)).name if path else 'unknown file'
+    name=re.sub(r'[^A-Za-z0-9_. -]','?',name)[:120]
+    code=getattr(exc,'winerror',None)
+    return f'PermissionError: {name}'+(f' (Windows error {code})' if type(code) is int else '')+'; local file access denied. Saved checkpoints retained where available.'
+
 write=cloud.atomic_json
 read=p.load
 def fingerprint(obj):return hashlib.sha256(json.dumps(obj,sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
@@ -132,10 +140,10 @@ class RequestBudget:
             checksum=hashlib.sha256(raw.encode()).hexdigest()
             attempt=next(r['attempt'] for r in reversed(self.entries) if r.get('request_sha256')==key and r.get('response_sha256')==checksum and r.get('status')=='received')
             write(self.root/'rejected'/f'{attempt:06}.json',dict(attempt=attempt,request_sha256=key,response_sha256=checksum,reason=detail,raw=raw))
-            dest.unlink(missing_ok=True)
+            cloud.retry_file_lock(dest.unlink,missing_ok=True)
             raise EditorialRejected('Editorial response rejected: '+detail+'. Saved in requests/rejected; no automatic retry.') from None
         # On disk I/O failure or interruption the verified response remains recoverable.
-        dest.unlink(missing_ok=True)
+        cloud.retry_file_lock(dest.unlink,missing_ok=True)
 
 
 def model_for(session,requested=None):
@@ -298,6 +306,8 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
         summary.update(status='paused' if isinstance(exc,Pause) else 'cloud_stopped',reason=str(exc));return summary
     except KeyboardInterrupt:
         summary.update(status='interrupted',reason='Stopped by user; validated results retained.');return summary
+    except PermissionError as exc:
+        summary.update(status='error',reason=permission_detail(exc));raise
     except BaseException:
         summary.update(status='error',reason='Validation or processing stopped; inspect local files.');raise
     finally:
@@ -327,6 +337,8 @@ def main():
                     account_store.Store(p.STATE_DIR).failed(session,cloud.CloudError(result.get('reason','')))
             emit('Local review: '+str(root/'Review.html'))
             return 0 if result['status'] in ('previews_ready','previews_ready_with_deferred_leads','no_media_candidates') else 2
+    except PermissionError as exc:
+        emit('Stopped: '+permission_detail(exc));return 2
     except (ValueError,OSError,KeyError,Pause,cloud.CloudError,zipfile.BadZipFile) as exc:
         emit('Stopped: '+(str(exc) if isinstance(exc,(Pause,cloud.CloudError)) else type(exc).__name__+'; check job files.'));return 2
 if __name__=='__main__':raise SystemExit(main())
