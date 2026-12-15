@@ -1,6 +1,6 @@
-"""Fast-forward only updater for the dedicated StreamCut source checkout."""
+"""Fast-forward source updater with local-only backups of tracked changes."""
 from __future__ import annotations
-import contextlib, os, subprocess, sys
+import argparse, contextlib, os, subprocess, sys
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent
@@ -67,7 +67,39 @@ def validate_tree(root,ref):
     for required in ('web_app.py','launch_streamcut_local.bat','start_streamcut.bat','update_streamcut.py'):
         if required not in seen:raise UpdateError('Remote missing required application source.')
 
-def update(root=ROOT, remote=REMOTE):
+def paths(root,*args):
+    return {s for s in git(root,*args).stdout.split('\0') if s}
+
+
+def backup_changes(root,old,target,*,repair=False):
+    """Stash tracked source edits only. Never stash or clean runtime files."""
+    if not out(root,'status','--porcelain','--untracked-files=no'):return None
+    old_paths=paths(root,'ls-tree','-r','--name-only','-z',old)
+    target_paths=paths(root,'ls-tree','-r','--name-only','-z',target)
+    index_paths=paths(root,'ls-files','-z')
+    if not index_paths <= old_paths|target_paths or any(not source_path(p) for p in index_paths):
+        raise UpdateError('Unexpected staged files. Review git status; no files backed up or overwritten.')
+    if out(root,'ls-files','-u') or any((root/'.git'/name).exists() for name in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','sequencer')):
+        raise UpdateError('Another Git operation is in progress. No files overwritten.')
+    changed=paths(root,'diff','--name-only','--no-renames','-z',old)|paths(root,'diff','--cached','--name-only','--no-renames','-z',old)
+    if not changed <= old_paths|target_paths:raise UpdateError('Unexpected local changes. No files overwritten.')
+    if not repair and any(p.casefold()=='start_streamcut.bat' for p in changed):
+        raise UpdateError('The running startup batch file has local changes. Use the one-time standalone updater repair; no files overwritten.')
+    # A stash can restore a staged deletion. Refuse collisions even if ignored.
+    check=old_paths|target_paths
+    conflicts=[p for p in check-index_paths if (root/p).exists() or (root/p).is_symlink()]
+    if conflicts:raise UpdateError('Untracked file conflicts with an application source path: '+sorted(conflicts)[0]+'. No files overwritten.')
+    previous=git(root,'rev-parse','--verify','refs/stash',check=False).stdout.strip()
+    print('Backing up local tracked source changes (local Git stash only): '+', '.join(sorted(changed)),flush=True)
+    git(root,'-c','user.name=StreamCut updater','-c','user.email=streamcut@localhost','stash','push','-m','StreamCut automatic source backup before '+target[:10])
+    saved=out(root,'rev-parse','--verify','refs/stash')
+    if not saved or saved==previous or out(root,'status','--porcelain','--untracked-files=no'):
+        raise UpdateError('Source backup could not be verified. Update stopped; inspect git status and git stash list.')
+    print('Local source backup saved: '+saved+' (git stash list). Not reapplied automatically.',flush=True)
+    return saved
+
+
+def update(root=ROOT, remote=REMOTE,*,repair=False):
     root=Path(root).resolve()
     if not (root/'.git').is_dir():
         print('Git updates not set up; starting installed version. Run Setup_Git_Updates.bat once.')
@@ -75,9 +107,6 @@ def update(root=ROOT, remote=REMOTE):
     with idle(root):
         if Path(out(root,'rev-parse','--show-toplevel')).resolve()!=root or out(root,'branch','--show-current')!=BRANCH or out(root,'remote','get-url','origin')!=remote:
             print('Update skipped: unexpected repository, branch or remote. Starting installed version.')
-            return 0
-        if out(root,'status','--porcelain','--untracked-files=no'):
-            print('Update skipped: local source changes detected. No files overwritten.')
             return 0
         old=out(root,'rev-parse','HEAD')
         try: git(root,'fetch','--no-tags','origin',REF+':'+TRACK)
@@ -90,22 +119,25 @@ def update(root=ROOT, remote=REMOTE):
         if git(root,'merge-base','--is-ancestor',old,target,check=False).returncode:
             print('Update skipped: non-fast-forward history. No reset or forced update.');return 0
         try:
+            validate_tree(root,old)
             validate_tree(root,target)
             changes=git(root,'diff','--name-only','-z','--no-renames',old,target).stdout.split('\0')
-            if 'Start_StreamCut.bat' in changes:
+            if not repair and any(p.casefold()=='start_streamcut.bat' for p in changes):
                 raise UpdateError('Launcher changes require a manual update; existing launcher is running.')
             if any(not source_path(p) for p in changes if p):raise UpdateError('Unexpected changed path. Update refused.')
         except UpdateError as exc:
             print(str(exc));return 0
-        try:git(root,'merge','--ff-only','--no-edit',TRACK)
+        backup=backup_changes(root,old,target,repair=repair)
+        try:git(root,'merge','--ff-only','--no-edit','--no-overwrite-ignore',TRACK)
         except UpdateError:
             if out(root,'rev-parse','HEAD')==old and not out(root,'status','--porcelain','--untracked-files=no'):
-                print('Update could not be applied. Starting unchanged version.');return 0
+                print('Update could not be applied. Starting installed version.'+(' Local source edits are backed up in Git.' if backup else ''));return 0
             raise UpdateError('Update interrupted; source state needs inspection. Not launching.')
         if out(root,'rev-parse','HEAD')!=target:raise UpdateError('Update verification failed. Not launching.')
         print('StreamCut updated: '+old[:10]+' -> '+target[:10]);return 0
 
 if __name__=='__main__':
-    try:sys.exit(update())
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--repair-root',type=Path,help='Run standalone with StreamCut closed; permits replacing the startup batch file.');args=ap.parse_args()
+    try:sys.exit(update(args.repair_root or ROOT,repair=args.repair_root is not None))
     except (UpdateError,OSError,ValueError) as exc:
         print('Update stopped: '+str(exc));sys.exit(1)
