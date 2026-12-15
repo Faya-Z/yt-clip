@@ -3,7 +3,8 @@ Distinct cache keys bind source timing and resolution, not the caption choice.
 No provider call without explicit authorization in the caller.
 """
 from __future__ import annotations
-import hashlib,json,sys,subprocess
+import hashlib,json,sys,subprocess,tempfile,os
+import presentation_v80 as v3
 from pathlib import Path
 import review_v73 as r
 sys.path.insert(0,str(Path(__file__).resolve().parent/'Collector_V4'))
@@ -45,6 +46,17 @@ def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False):
         subprocess.run([str(py),str(Path(__file__).resolve()),str(job),page,cid,str(res),str(cap),'--worker'],check=True,timeout=900)
     source,meta=p.source_cache(root,ident,cap,local=local)
     text=choice['caption'] if choice['overlay'] else ''
+    if choice.get('style')=='v3':
+        name=v3.variant(choice,subtitle_data);dest=root/name
+        with tempfile.TemporaryDirectory(dir=root,prefix='.v3-') as d:
+            work=Path(d);stage=work/'result';stage.mkdir();file=stage/'video.mp4'
+            design=v3.render(source,file,work,choice,subtitle_data,meta['media'],choice['start_ms'],res)
+            media=r.batch.probe(file)
+            if abs(media['duration']-design['duration'])>.25 or not media['audio'] or (media['width'],media['height'])!=(res,round(res*16/9)):raise ValueError('V3 HD export media mismatch')
+            subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(file),'-f','null','-'],check=True,timeout=600)
+            result=dict(identity=ident,variant=name,source_sha256=meta['sha256'],sha256=r.batch.sha(file),bytes=file.stat().st_size,media=media,presentation=design,overlay=design['overlay'],subtitles=dict(track=subtitle_data['track'],cues=len(subtitle_data['cues'])) if subtitle_data else None,file='video.mp4')
+            r.cloud.atomic_json(stage/'export.json',result);os.rename(stage,dest)
+        return result
     result=p.export(root,ident,source,meta,'fit',50,50,text,placement,choice['size'],subtitle_data,choice.get('subtitle_size',54),review_style=True,boxed=choice.get('style')=='boxed')
     return result
 
@@ -56,6 +68,7 @@ def available(job,page,cid,res,*,verify=True):
         text=choice['caption'] if choice['overlay'] else ''
         subtitle_data=r.subtitle_data(root.parents[2],{'clip_id':cid},choice)
         name=p.variant('fit',50,50,text,r.render_position(choice),choice['size'],subtitle_data,choice.get('subtitle_size',54))+(('-review-v74-boxed' if choice.get('style')=='boxed' else '-review-v74') if text else '')
+        if choice.get('style')=='v3':name=v3.variant(choice,subtitle_data)
         path=r.inside(root/name/'video.mp4',Path(job));rec=r.read(path.parent/'export.json')
         if rec.get('identity')!=ident or rec.get('variant')!=name or rec.get('bytes')!=path.stat().st_size:return None
         return path,rec

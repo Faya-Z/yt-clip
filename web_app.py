@@ -11,6 +11,7 @@ import account_store
 import storage_v65 as storage
 import review_v73 as human
 import review_hd as hd
+import feedback_v80 as feedback
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
 from Collector_V4 import subtitles_v66 as subtitles
@@ -203,6 +204,7 @@ class Controller:
                 with runner.locked(job):
                     if action=='context':return human.prepare(job,page,cid)
                     if action=='save':return human.save(job,page,cid,data)
+                    if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
     def start_local_export(self,jid,page,cid,options=None):
         job=self.path(jid)
@@ -294,7 +296,7 @@ class Controller:
                 if not file.is_relative_to(p) or not file.is_file():continue
                 row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
                 if details and human.SHA.fullmatch(c.get('sha256','')):
-                    row.update(human.state(mf.parent.parent,c));row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
+                    row.update(human.state(mf.parent.parent,c));row['internal_skips']=c.get('internal_skips',[]);row['editorial_version']=c.get('editorial_version');row['feedback']=feedback.load(mf.parent.parent,c);row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
                     if row['context']:row['context']['url']=f'/context/{jid}/{pg}/{filename}'
                     if row['local_export']:row['local_export']['url']=f'/review-export/{jid}/{pg}/{filename}'
                     row['approved_hd']=[]
@@ -395,6 +397,19 @@ def create_app(controller,host,token):
     def caption_preview(jid:str,page:str,cid:str,data:dict):
         try:return human.preview_caption(controller.path(jid),page,cid,data)
         except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):raise UserError('Could not render caption preview. Check available footage and caption length.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/presentation-preview')
+    def presentation_preview(jid:str,page:str,cid:str,data:dict):
+        try:return human.presentation_preview(controller.path(jid),page,cid,data)
+        except ValueError as exc:raise UserError(str(exc)) from None
+        except (OSError,KeyError,TypeError,subprocess.SubprocessError):raise UserError('Could not prepare V3 preview') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/feedback')
+    def save_feedback(jid:str,page:str,cid:str,data:dict):
+        try:return controller.review_action(jid,page,cid,'feedback',data)
+        except ValueError as exc:raise UserError(str(exc)) from None
+        except (OSError,KeyError,TypeError):raise UserError('Could not save clip feedback') from None
+    @app.get('/api/jobs/{jid}/feedback')
+    def feedback_bundle(jid:str):
+        return feedback.bundle(controller.path(jid))
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/export')
     def start_local_export(jid:str,page:str,cid:str,data:dict):
         try:return controller.start_local_export(jid,page,cid,data)

@@ -33,6 +33,7 @@ def cache_roots(job,page):
                 elif kind=='review_hd' and re.fullmatch('[a-f0-9]{24}',root.name):yield root,clip.name,None,True
 
 REVIEW_VARIANT=re.compile(VARIANT.pattern.removesuffix(r'\Z')+r'(?:-review-v74(?:-boxed)?)?\Z')
+REVIEW_VARIANT=re.compile(r"(?:"+REVIEW_VARIANT.pattern.removesuffix(r"\Z")+r"|v3-[a-f0-9]{24})\Z")
 
 def caches(job):
     job=Path(job).resolve()

@@ -1,6 +1,7 @@
-# StreamCut V7.9 — editorial calibration acceptance candidate
+# StreamCut V8.0 — calibrated editing and presentation acceptance candidate
 
-Read `StreamCut-editorial-specification.md` for the agreed editorial preferences, exact positive and negative headline examples, presentation and roadmap. `StreamCut-development-checkpoint.md` records current implementation, the nine user-rated baseline clips, limitations and the next acceptance test. New fresh requests use the V7.9 event-first and headline policy. Large-pool screening includes existing cited visual evidence; old requests and saved outputs retain their original contracts. Existing editing and renderer remain unchanged. No live calls, paid fallback or production deployment were performed.
+Read `StreamCut-editorial-specification.md` for the agreed requirements, 23 explicit positive examples and matched negatives. `StreamCut-v7.9-Halloween-benchmark.json` preserves the real pilot ratings. `StreamCut-development-checkpoint.md` explains new editing, rendering, review, feedback and validation. Discovery and initial/adaptive screening are unchanged. Fresh final editorial requests use V8; earlier receipts and saved proposals remain compatible. Test locally before production rollout.
+
 
 # StreamCut V7.5 development — production hardening
 

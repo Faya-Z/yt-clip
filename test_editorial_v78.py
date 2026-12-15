@@ -19,7 +19,7 @@ def make_evidence(root,n=3):
     for i in range(n):
         name=f'section_{i+1:02}';sub=root/name;sub.mkdir();image=sub/'frames_01.jpg';Image.new('RGB',(64,32),(i*50,30,20)).save(image)
         start=i*100;cid=f'c{i:04}'
-        ev=dict(name=name,source_start=start,source_end=start+20,items=[dict(clip_id=cid,start=start+3,end=start+15)],frames=[dict(id=0,time=start+4),dict(id=1,time=start+12)],images=[image.name])
+        ev=dict(name=name,source_start=start,source_end=start+32,items=[dict(clip_id=cid,start=start+3,end=start+25)],frames=[dict(id=0,time=start+4),dict(id=1,time=start+12)],images=[image.name])
         f=sub/'evidence.json';cloud.atomic_json(f,ev);rows.append(dict(name=name,frames=2,sheets=1,items=[cid],evidence=hashlib.sha256(f.read_bytes()).hexdigest()))
     cloud.atomic_json(root/'manifest.json',dict(schema=1,video_id='abcdefghijk',plan_sha256='a'*64,status='complete',sections=rows))
 
@@ -44,7 +44,7 @@ class GroupTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name);self.ed=self.root/'editing';make_evidence(self.ed);self.calls=[]
     def model(self,s,model,parts,prompt,**kw):
-        self.assertEqual(prompt,batch.PROMPT);self.calls.append(json.loads(parts[0]['text'])['expected_sections']);return answer(parts)
+        self.assertEqual(prompt,batch.V80_PROMPT);self.calls.append(json.loads(parts[0]['text'])['expected_sections']);return answer(parts)
     def budget(self,limit=3,fn=None,total=3):return j.RequestBudget(self.root/'requests',limit,total,fn or self.model)
     def test_budget_and_resume(self):
         self.assertTrue(batch.enable(self.ed));b=self.budget(1);a=batch.review(self.ed,None,'mock',1,b);self.assertEqual((a['reviewed_sections'],a['proposed_clips']),(2,1));self.assertEqual(b.used,1)

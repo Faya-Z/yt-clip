@@ -7,6 +7,7 @@ A positive moment rating is NOT approval of the revised edit or final captions.
 from __future__ import annotations
 import argparse, hashlib, json, math, os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
+import edit_ranges_v80 as ranges80
 
 MAX_ARCHIVE = 512 * 1024**2
 ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -61,7 +62,9 @@ def inspect(z, decisions):
         seen.add(cid)
         s=known[cid]
         a,b=finite(c["start"]),finite(c["end"])
-        if not s["source_start"]<=a<b<=s["source_end"] or not 1<=b-a<=90: raise ValueError("Cut outside source or duration limits")
+        if not s["source_start"]<=a<b<=s["source_end"] or not 1<=b-a<=100: raise ValueError("Cut outside source or duration limits")
+        if c.get('editorial_version')=='v80':
+            ranges80.valid_ms([dict(start_ms=round(finite(x['start'])*1000),end_ms=round(finite(x['end'])*1000)) for x in c.get('internal_skips',[])],round(a*1000),round(b*1000),minimum=20000)
         if c.get("moment_rating") not in ("good","very good","approved"): raise ValueError("Positive moment decision required")
         if c.get("edit_approval") not in ("pending","approved") or c.get("caption_approval") not in ("pending","approved"): raise ValueError("Invalid approval status")
         captions=c["captions"]

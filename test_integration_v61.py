@@ -25,8 +25,8 @@ class Integration(unittest.TestCase):
                     return json.dumps(dict(schema=2,batch_id=x['batch_id'],video_id=x['video_id'],decisions=rows))
                 e=json.loads(parts[1]['text']);self.assertTrue(any(q['type']=='input_image' for q in parts));cid=e['items'][0]['clip_id'];anchor='Synthetic test only, no actual editorial judgement.'
                 pool=dict(schema=1,clip_id=cid,event_anchor=anchor,pool=[f'Synthetic test option {i} 😭' for i in range(20)],selected=[dict(index=i,reason='Synthetic test only') for i in range(5)],editorial_review='proposed')
-                refs=[r['id'] for r in e['frames'] if 19<=r['time']<=34]
-                return json.dumps(dict(schema=1,**x,section=e['name'],decisions=[dict(clip_id=cid,outcome='propose',reason='Synthetic test only',title='Synthetic example',event_anchor=anchor,start=19,hook=20,payoff=28,end=34,frame_refs=refs,caption_pool=pool)]))
+                refs=[r['id'] for r in e['frames'] if 18<=r['time']<=39]
+                return json.dumps(dict(schema=1,**x,section=e['name'],decisions=[dict(clip_id=cid,outcome='propose',reason='Synthetic test only',title='Synthetic example',event_anchor=anchor,start=18,hook=20,payoff=28,end=39,frame_refs=refs,caption_pool=pool)]))
             # One discovery call. With no remaining requests the media step must not start.
             b=j.RequestBudget(job/'requests',1,10,fake);a=j.run(job,vid,b,None,'mock',bundle=bundle,local=local)
             self.assertEqual(a['status'],'paused');self.assertTrue(a['discovery']['review_complete']);self.assertFalse((job/'page_001').exists())
@@ -43,7 +43,7 @@ class Integration(unittest.TestCase):
             a=j.run(job,vid,b,None,'mock',bundle=bundle,local=local)
             self.assertEqual(a['requests']['run_attempts'],0)
             self.assertEqual(a['status'],'previews_ready');self.assertEqual(a['previews'],1);self.assertEqual(a['requests']['job_attempts'],2)
-            m=j.read(job/'page_001/previews/manifest.json');self.assertAlmostEqual(m['clips'][0]['media']['duration'],15,delta=.2);self.assertEqual(len(m['clips'][0]['captions']),5)
+            m=j.read(job/'page_001/previews/manifest.json');self.assertAlmostEqual(m['clips'][0]['media']['duration'],21,delta=.2);self.assertEqual(len(m['clips'][0]['captions']),5)
             self.assertTrue((job/'Review.html').is_file());self.assertFalse(a['publication_ready'])
             # Resume completed job with no model, media or renderer invocation.
             with patch.object(j,'call',side_effect=AssertionError('Do not repeat stages')),patch.object(j.render,'prepare',side_effect=AssertionError('Do not re-render')):

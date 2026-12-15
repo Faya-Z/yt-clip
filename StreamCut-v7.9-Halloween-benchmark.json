@@ -1,0 +1,521 @@
+{
+  "schema": 1,
+  "video_id": "IkhjzYsvCmw",
+  "build": "V7.9",
+  "source_archive": "IkhjzYsvCmw.zip",
+  "source_order": "Sorted page manifests, clip array order, verified against saved Review.html and V7.9 web_app.py/web/app.js.",
+  "feedback": {
+    "overall": "On average these clips were very good. Captions are alright and getting better but need work.",
+    "clip_4": "Feels like you are trying too hard with the jokes; meant to be contextual but feels too context heavy at times, maybe captions should be a bit shorter.",
+    "timing_clarification": "These are not ending extremely early, just a bit early.",
+    "allowance_after_percent": 32,
+    "allowance_before_percent": null,
+    "clip_1_uncertainty": "Two usable reported, only number 2 explicitly named. One of numbers 1,3,4,5 is usable; exact identity unknown."
+  },
+  "metrics": {
+    "excellent": 9,
+    "good": 0,
+    "mid": 1,
+    "bad": 0,
+    "clips_with_usable_caption": 7,
+    "usable_captions_reported": 11,
+    "total_captions": 50,
+    "explicit_positive": 10,
+    "explicit_negative": 36,
+    "unknown_identity": 4,
+    "correct_timing": 6,
+    "slightly_early_end": 4
+  },
+  "clips": [
+    {
+      "review_number": 1,
+      "page": "page_001",
+      "clip_id": "c0002",
+      "title": "Speed's Spider-Man street confrontation with a Biggie Smalls impersonator",
+      "event_anchor": "The man identifying himself as Biggie Smalls grabs at Speed, then ends up flat on the sidewalk as the costumed Speed crouches over him and calls him easy pickings.",
+      "start": 886.54,
+      "end": 925.05,
+      "duration_seconds": 38.51,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 2,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed took the friendly out of friendly neighborhood Spider-Man 😭",
+          "user_label": "unknown",
+          "word_count": 9
+        },
+        {
+          "number": 2,
+          "text": "Biggie Smalls picked the worst possible day to beef with Spider-Man 💀",
+          "user_label": "usable",
+          "word_count": 11
+        },
+        {
+          "number": 3,
+          "text": "Speed spent five minutes as Spider-Man and forgot the whole responsibility part 💀",
+          "user_label": "unknown",
+          "word_count": 12
+        },
+        {
+          "number": 4,
+          "text": "Miles Morales apparently has a problem with 90s hip-hop 😭",
+          "user_label": "unknown",
+          "word_count": 9
+        },
+        {
+          "number": 5,
+          "text": "Speed really stopped to talk trash in the superhero pose 😭",
+          "user_label": "unknown",
+          "word_count": 10
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_01/evidence.json",
+      "available_tail_seconds": 12.75,
+      "model_ending_reason": "The final questioning reaction follows Speed's crouching taunt and the lingering view of the man on the pavement. Ending here avoids the unrelated walk into the restaurant."
+    },
+    {
+      "review_number": 2,
+      "page": "page_001",
+      "clip_id": "c0000",
+      "title": "Speed climbs a pedestrian signal and hesitates at the top",
+      "event_anchor": "Speed climbs from the pedestrian signal pole onto the yellow signal housing, stands above the crowd, then tells the audience he is not about to do this.",
+      "start": 1574.1,
+      "end": 1621,
+      "duration_seconds": 46.9,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 1,
+      "user_timing": "slightly_early_end",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed really climbed a traffic light just to say never mind 💀",
+          "user_label": "not_usable",
+          "word_count": 11
+        },
+        {
+          "number": 2,
+          "text": "Speed went from Spider-Man to a stranded house cat 😭",
+          "user_label": "usable",
+          "word_count": 9
+        },
+        {
+          "number": 3,
+          "text": "New York just installed its first traffic light with anxiety 💀",
+          "user_label": "not_usable",
+          "word_count": 10
+        },
+        {
+          "number": 4,
+          "text": "Speed really thought the costume came with web shooters 😭",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 5,
+          "text": "Speed's confidence disappeared approximately one traffic light above ground 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_02/evidence.json",
+      "available_tail_seconds": 15,
+      "model_ending_reason": "The refusal at the top completes the confidence-to-hesitation reversal. Subsequent encouragement starts another unresolved beat, and the retained evidence does not show a jump or descent."
+    },
+    {
+      "review_number": 3,
+      "page": "page_001",
+      "clip_id": "c0005",
+      "title": "Stranger demonstrates a train-like whistle beside Speed",
+      "event_anchor": "The man demonstrates his whistle, Speed covers his ear, and the captions capture Speed asking whether the sound was a train.",
+      "start": 3062.999,
+      "end": 3077.72,
+      "duration_seconds": 14.721,
+      "user_quality": "Mid",
+      "user_usable_caption_count": 0,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed just got honked at by a pedestrian 💀",
+          "user_label": "not_usable",
+          "word_count": 8
+        },
+        {
+          "number": 2,
+          "text": "This guy has a whole subway system in his mouth 💀",
+          "user_label": "not_usable",
+          "word_count": 10
+        },
+        {
+          "number": 3,
+          "text": "Speed nearly lost his hearing to a man with two fingers 😭",
+          "user_label": "not_usable",
+          "word_count": 11
+        },
+        {
+          "number": 4,
+          "text": "Speed met the only human louder than himself 😭",
+          "user_label": "not_usable",
+          "word_count": 8
+        },
+        {
+          "number": 5,
+          "text": "Speed's Spider-Sense forgot to warn his ears 😭",
+          "user_label": "not_usable",
+          "word_count": 7
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_03/evidence.json",
+      "available_tail_seconds": 15.0,
+      "model_ending_reason": "The train comparison, the man's confirmation and Speed's final expression of disbelief complete the joke immediately before attention shifts to another interaction."
+    },
+    {
+      "review_number": 4,
+      "page": "page_001",
+      "clip_id": "c0004",
+      "title": "Speed stops a costumed monster and returns a woman's purse",
+      "event_anchor": "Speed confronts the costumed purse-snatcher, retrieves the bag from beside the fallen performer, returns it to the woman and declares that he is here to save Brooklyn.",
+      "start": 3551.439,
+      "end": 3582.589,
+      "duration_seconds": 31.15,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 0,
+      "user_timing": "slightly_early_end",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed forgot Spider-Man is supposed to use webs 💀",
+          "user_label": "not_usable",
+          "word_count": 8
+        },
+        {
+          "number": 2,
+          "text": "Speed turned a purse snatching into the Avengers finale 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 3,
+          "text": "Speed is taking this Spider-Man sh*t way too seriously 😭",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 4,
+          "text": "Brooklyn accidentally ordered Spider-Man from Twitch 😭",
+          "user_label": "not_usable",
+          "word_count": 6
+        },
+        {
+          "number": 5,
+          "text": "Speed's Spider-Man fights crime like it's the WWE 💀",
+          "user_label": "not_usable",
+          "word_count": 8
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_04/evidence.json",
+      "available_tail_seconds": 18.611,
+      "model_ending_reason": "The returned purse, embrace and subsequent Brooklyn declaration give the physical confrontation a satisfying resolution. The brief pause after the warning offers a cleaner exit before the renewed demand that the performer get up."
+    },
+    {
+      "review_number": 5,
+      "page": "page_001",
+      "clip_id": "c0001",
+      "title": "Speed fights the Prowler on a rooftop",
+      "event_anchor": "Speed asks the Prowler why he killed his dad, gets knocked down during their rooftop fight, then gets back up and fights him beside the wall.",
+      "start": 6434.9,
+      "end": 6487.68,
+      "duration_seconds": 52.78,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 1,
+      "user_timing": "slightly_early_end",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed decided to avenge his dad with absolutely zero superpowers 😭",
+          "user_label": "not_usable",
+          "word_count": 10
+        },
+        {
+          "number": 2,
+          "text": "Speed's version of Spider-Man is rated R for getting folded 😭",
+          "user_label": "usable",
+          "word_count": 10
+        },
+        {
+          "number": 3,
+          "text": "Speed got folded by the Prowler and came back for seconds 😭",
+          "user_label": "not_usable",
+          "word_count": 11
+        },
+        {
+          "number": 4,
+          "text": "Speed really put the entire Spider-Verse budget into one rooftop fight 💀",
+          "user_label": "not_usable",
+          "word_count": 11
+        },
+        {
+          "number": 5,
+          "text": "Speed really challenged the Prowler without a single web 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_05/evidence.json",
+      "available_tail_seconds": 12.32,
+      "model_ending_reason": "The final exchange beside the wall is followed by several sampled frames of Speed standing alone and looking toward it. This preserves the visible aftermath without extending into the subsequent idle movement."
+    },
+    {
+      "review_number": 6,
+      "page": "page_001",
+      "clip_id": "c0003",
+      "title": "Speed unmasks the Prowler and reacts to a green apple",
+      "event_anchor": "After Speed discovers his uncle beneath the Prowler mask and calls for help, a man kneeling beside him reveals a green apple and Speed reacts directly into the camera.",
+      "start": 6794.8,
+      "end": 6845.62,
+      "duration_seconds": 50.82,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 2,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed's uncle is dying and this man brought groceries 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 2,
+          "text": "Speed's uncle got prescribed a Granny Smith 💀",
+          "user_label": "not_usable",
+          "word_count": 7
+        },
+        {
+          "number": 3,
+          "text": "Spider-Man finally found out what keeps the doctor away 💀",
+          "user_label": "usable",
+          "word_count": 9
+        },
+        {
+          "number": 4,
+          "text": "Speed called for backup and got the produce department 😭",
+          "user_label": "usable",
+          "word_count": 9
+        },
+        {
+          "number": 5,
+          "text": "The entire Spider-Verse depends on one green apple 💀",
+          "user_label": "not_usable",
+          "word_count": 8
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_001/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_001/editing/section_06/evidence.json",
+      "available_tail_seconds": 8.88,
+      "model_ending_reason": "The apple reveal needs the subsequent spoken identification and Speed's exaggerated close-up. The major picture transition after the hand reaches the camera provides a natural endpoint before the black frames."
+    },
+    {
+      "review_number": 7,
+      "page": "page_002",
+      "clip_id": "c0000",
+      "title": "Speed unmasks as Miles Morales and acts out his father's death",
+      "event_anchor": "The officer tells Miles he loves him, falls back onto the ground, and Speed repeatedly calls out 'Dad' while kneeling over him.",
+      "start": 5960.4,
+      "end": 6027.8,
+      "duration_seconds": 67.4,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 2,
+      "user_timing": "slightly_early_end",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed got the Spider-Man trauma before the superpowers 💀",
+          "user_label": "not_usable",
+          "word_count": 8
+        },
+        {
+          "number": 2,
+          "text": "Speed's Miles Morales movie has a budget of one chain 💀",
+          "user_label": "usable",
+          "word_count": 10
+        },
+        {
+          "number": 3,
+          "text": "Speed deserves an Oscar for screaming DAD 47 times 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 4,
+          "text": "Speed found out being Spider-Man comes with a canon event 😭",
+          "user_label": "not_usable",
+          "word_count": 10
+        },
+        {
+          "number": 5,
+          "text": "Speed got his chain back at the worst possible price 😭",
+          "user_label": "usable",
+          "word_count": 10
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_002/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_002/editing/section_01/evidence.json",
+      "available_tail_seconds": 13.2,
+      "model_ending_reason": "Speed's reaction develops beyond the initial calls for his father: he stands up, returns to the officer, calls out again and finally bows his head over him with the chain in hand. The ending retains that final physical expression of grief before the woman intervenes."
+    },
+    {
+      "review_number": 8,
+      "page": "page_003",
+      "clip_id": "c0000",
+      "title": "Costumed performer jumps from pedestrian signal in front of Speed",
+      "event_anchor": "The costumed performer goes from standing atop the pedestrian signal to airborne beside it and then upright at street level, followed by Speed covering his mouth.",
+      "start": 1547.419,
+      "end": 1573.369,
+      "duration_seconds": 25.95,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 1,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Spider-Man took the DON'T WALK sign personally 💀",
+          "user_label": "not_usable",
+          "word_count": 7
+        },
+        {
+          "number": 2,
+          "text": "Spider-Man ran out of webs in front of Speed 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 3,
+          "text": "Speed witnessed the most athletic pedestrian in human history 😭",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 4,
+          "text": "Spider-Man really looked at a traffic light and saw a diving board 💀",
+          "user_label": "not_usable",
+          "word_count": 12
+        },
+        {
+          "number": 5,
+          "text": "Speed found a Spider-Man with absolutely zero fall damage 😭",
+          "user_label": "usable",
+          "word_count": 9
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_003/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_003/editing/section_01/evidence.json",
+      "available_tail_seconds": 11.631,
+      "model_ending_reason": "Retains the performer returning to street level, Speed's hand-over-mouth reaction and the additional ground-level acrobatic movement. Ends at an audio dip as the next challenge begins."
+    },
+    {
+      "review_number": 9,
+      "page": "page_004",
+      "clip_id": "c0000",
+      "title": "Speed has a barking face-off with a tiny dog",
+      "event_anchor": "Speed and the small dog repeatedly face each other with exaggerated open-mouth expressions before Speed goes completely straight-faced.",
+      "start": 4624.82,
+      "end": 4643.47,
+      "duration_seconds": 18.65,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 2,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed just lost an argument to a dog that weighs 3 pounds 😭",
+          "user_label": "not_usable",
+          "word_count": 12
+        },
+        {
+          "number": 2,
+          "text": "Speed finally found someone who speaks his first language 💀",
+          "user_label": "usable",
+          "word_count": 9
+        },
+        {
+          "number": 3,
+          "text": "Speed really put on a Spider-Man suit to beef with a puppy 😭",
+          "user_label": "not_usable",
+          "word_count": 12
+        },
+        {
+          "number": 4,
+          "text": "Speed's been barking for years just to lose to this 😭",
+          "user_label": "usable",
+          "word_count": 10
+        },
+        {
+          "number": 5,
+          "text": "Speed picked a fight with the travel-size version of himself 😭",
+          "user_label": "not_usable",
+          "word_count": 10
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_004/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_004/editing/section_01/evidence.json",
+      "available_tail_seconds": 13.53,
+      "model_ending_reason": "The final open-mouth exchange gives way to Speed's conspicuously serious expression and the owner's smile. End before attention shifts to the child with the mask."
+    },
+    {
+      "review_number": 10,
+      "page": "page_005",
+      "clip_id": "c0000",
+      "title": "Kid tells Speed he saw Johnny Appleseed farting in the sky",
+      "event_anchor": "The kid claims he saw a man farting in the sky, names him Johnny Appleseed and says he looks like Michael Jackson. Speed and the camera look upward during the exchange.",
+      "start": 1780.45,
+      "end": 1802.47,
+      "duration_seconds": 22.02,
+      "user_quality": "Excellent",
+      "user_usable_caption_count": 0,
+      "user_timing": "good",
+      "caption_labels": [
+        {
+          "number": 1,
+          "text": "Speed just investigated the world's first unidentified farting object 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 2,
+          "text": "Speed's cameraman actually went looking for the airborne fart 💀",
+          "user_label": "not_usable",
+          "word_count": 9
+        },
+        {
+          "number": 3,
+          "text": "Speed just received the worst suspect description in human history 💀",
+          "user_label": "not_usable",
+          "word_count": 10
+        },
+        {
+          "number": 4,
+          "text": "Johnny Appleseed is officially wanted for air pollution 😭",
+          "user_label": "not_usable",
+          "word_count": 8
+        },
+        {
+          "number": 5,
+          "text": "Michael Jackson and Johnny Appleseed are apparently the same person 😭",
+          "user_label": "not_usable",
+          "word_count": 10
+        }
+      ],
+      "source_manifest": "IkhjzYsvCmw/page_005/previews/manifest.json",
+      "source_evidence": "IkhjzYsvCmw/page_005/editing/section_01/evidence.json",
+      "available_tail_seconds": 14.93,
+      "model_ending_reason": "The final comparison is followed by Speed's close-up expression, his understated 'Okay' and the beginning of his departure. The audio dip at 1802.47 provides a reasonable endpoint before the later walking commentary."
+    }
+  ]
+}

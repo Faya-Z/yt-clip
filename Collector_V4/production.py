@@ -35,7 +35,7 @@ def request(manifest,clip,resolution,mode,x=50,y=50,max_mib=192,*,verify=True):
     candidates=[c for c in data['clips'] if c.get('clip_id')==clip and c.get('file')==clip+'.mp4']
     if len(candidates)!=1:raise ValueError('Clip not listed')
     c=candidates[0];a,b=c['start'],c['end']
-    if not all(map(base.number,(a,b,duration))) or not 0<=a<b<=duration<=86400 or not 1<=b-a<=90 or b-a>=duration*.89:raise ValueError('Invalid or whole-replay interval')
+    if not all(map(base.number,(a,b,duration))) or not 0<=a<b<=duration<=86400 or not 1<=b-a<=100 or b-a>=duration*.89:raise ValueError('Invalid or whole-replay interval')
     if not re.fullmatch('[a-f0-9]{64}',c.get('sha256','')):raise ValueError('Missing preview identity')
     f=manifest.parent/c['file']
     if f.resolve().parent!=manifest.parent.resolve() or not f.is_file() or (verify and base.sha(f)!=c['sha256']):raise ValueError('Preview identity mismatch')

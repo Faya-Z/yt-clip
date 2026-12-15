@@ -21,7 +21,12 @@ def normal(text):
     # Ignore emoji, case and punctuation when detecting duplicate wording.
     return ' '.join(re.findall(r'\w+',unicodedata.normalize('NFKC',text).casefold()))
 
-def validate(doc,*,v79=False):
+def validate(doc,*,v79=False,v80=False):
+    if v80:
+        import editorial_policy_v80 as policy80
+        v79=True
+        rejected_examples=policy.REJECTED+tuple(c for _,c in policy80.LIVE_NEGATIVE)
+    else:rejected_examples=policy.REJECTED
     if doc.get('schema')!=1 or not isinstance(doc.get('clip_id'),str) or not doc['clip_id'].strip():raise ValueError('invalid caption review identity')
     if not isinstance(doc.get('event_anchor'),str) or not doc['event_anchor'].strip():raise ValueError('event anchor required')
     pool=doc.get('pool');selected=doc.get('selected')
@@ -58,7 +63,7 @@ def validate(doc,*,v79=False):
         # Use only alternatives the model explicitly nominated as competitive
         # in the SAME response. Never generate another joke or silently pick
         # an unvetted brainstorm idea. Fix known rejected examples first.
-        rejected={normal(policy.censor(c)) for c in policy.REJECTED}
+        rejected={normal(policy.censor(c)) for c in rejected_examples}
         occupied=set(indices);words={normal(t) for t in options}
         for item in reserves[:3] if isinstance(reserves,list) else []:
             if not isinstance(item,dict):continue
@@ -78,7 +83,7 @@ def validate(doc,*,v79=False):
             bb=set(normal(b).split());ratio=len(aa&bb)/len(aa|bb)
             if ratio>=.72:flags.append(dict(pair=[j,i],flag='similar_wording'))
     if v79:
-        rejected={normal(policy.censor(c)) for c in policy.REJECTED}
+        rejected={normal(policy.censor(c)) for c in rejected_examples}
         for i,option in enumerate(options):
             if normal(option) in rejected:flags.append(dict(flag='exact_rejected_example',index=i))
         if emoji_count(options)<3:flags.append(dict(flag='insufficient_emoji_options'))

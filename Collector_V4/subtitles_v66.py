@@ -32,7 +32,7 @@ def load(manifest,clip,track,offset_ms=0,*,interval=None):
         a,b=interval
         if max(a,cs[0]['start'])>=min(b,cs[0]['end']):raise ValueError('Subtitle interval must overlap proposal')
     duration=b-a
-    if not finite(a) or not finite(b) or not 0<=a<b<=m.get('source_duration',86400) or not 1<=duration<=90:raise ValueError('Invalid cut')
+    if not finite(a) or not finite(b) or not 0<=a<b<=m.get('source_duration',86400) or not 1<=duration<=100:raise ValueError('Invalid cut')
     e_root=root/'editing';em=read(e_root/'manifest.json',root)
     if em.get('schema')!=1 or em.get('video_id')!=m['video_id']:raise ValueError('Subtitle source mismatch')
     matches=[s for s in em['sections'] if clip in s['items']]

@@ -155,3 +155,120 @@ Proposed initial acceptance metrics (not yet achieved or formally agreed): ≥80
 Resume the first incomplete agreed objective. Check actual repository state and test evidence before deciding what remains. Work against the acceptance criteria, run relevant tests, compare to baseline, preserve approved behaviour, and report what changed, what passed, what failed and what remains. Do not silently redesign a working system, introduce unrelated features, or spend multiple cycles optimising credits while editorial quality is poor. Any material scope change should be explicitly justified and agreed before proceeding. Do not claim background work or implementation not actually performed.
 
 Known project context for handoff: `Faya-Z/yt-clip`; production branch `streamcut-web`, development branch `streamcut-dev` were discussed. V7.8 was the earlier test kit; current code state must be verified. The calibration discussion and preview experiments did not themselves establish that the changes are implemented in the application.
+
+
+---
+
+## V7.9 live test addendum — Halloween replay IkhjzYsvCmw
+
+User-reviewed 15 December 2026. Evidence: uploaded job archive `IkhjzYsvCmw.zip`, saved preview manifests and Review.html, and explicit user feedback. This supplements, does not replace, the 13 original positive and 18 negative calibration examples. No application changes in this addendum.
+
+**Results:** 9 Excellent, 1 Mid, 0 Bad; 7/10 clips had a usable caption; 11/50 captions reported usable; 6/10 timings good, four slightly early endings; no opening complaints. 21 cloud attempts; allowance 32% after run, starting value unknown. Different replay from V7.8; improvement cannot be attributed entirely to build.
+
+**Editorial implications:** Preserve discovery/selection policy. Prioritise headline refinement: one natural comedic premise, specific anchor, minimal explanatory wording, favour punchy wording without rigid word count, avoid forcing movie/lore references and generic exaggeration. The ten explicitly chosen captions average 9.6 words versus 9.22 for the 36 known non-usable options (emoji excluded, hyphenated words counted as one). Length is not a reliable classifier. Five first-pass alternatives still required. Default option ranking deserves attention: no option 1 explicitly named (one unknown choice). Do not simply hardcode option 2 or copy Spider-Man jokes onto unrelated clips.
+
+**Editing:** Slight early endings, not severe errors; check 2–5 seconds of aftermath where worthwhile, not a blanket extension. Preserve openings. Existing saved evidence covers at least 12.32 seconds after all four flagged endings. Exact preferred end times remain unknown. Clips 3 and 9 are below the planned 20-second minimum, with clip 9 rated Excellent. Enforce the existing 20–100s contract in the editing phase by extending with worthwhile context where possible; do not pad. No change to approved visual baseline or optimisation limits.
+
+**Caption labels:** + means explicitly usable, − means not selected in a clip whose usable count and named choices agree, ? means unknown. Clip 1 has one additional usable caption among its four unknown options; do not label them all negative. These are preferences for these specific clips, not general bans on phrasing.
+
+### Clip 1 — Speed's Spider-Man street confrontation with a Biggie Smalls impersonator
+
+Excellent; 38.51s; timing: good; 2/5 usable.
+
+- 1. [?] Speed took the friendly out of friendly neighborhood Spider-Man 😭
+- 2. [+] Biggie Smalls picked the worst possible day to beef with Spider-Man 💀
+- 3. [?] Speed spent five minutes as Spider-Man and forgot the whole responsibility part 💀
+- 4. [?] Miles Morales apparently has a problem with 90s hip-hop 😭
+- 5. [?] Speed really stopped to talk trash in the superhero pose 😭
+
+### Clip 2 — Speed climbs a pedestrian signal and hesitates at the top
+
+Excellent; 46.90s; timing: slightly_early_end; 1/5 usable.
+
+- 1. [−] Speed really climbed a traffic light just to say never mind 💀
+- 2. [+] Speed went from Spider-Man to a stranded house cat 😭
+- 3. [−] New York just installed its first traffic light with anxiety 💀
+- 4. [−] Speed really thought the costume came with web shooters 😭
+- 5. [−] Speed's confidence disappeared approximately one traffic light above ground 💀
+
+### Clip 3 — Stranger demonstrates a train-like whistle beside Speed
+
+Mid; 14.72s; timing: good; 0/5 usable.
+
+- 1. [−] Speed just got honked at by a pedestrian 💀
+- 2. [−] This guy has a whole subway system in his mouth 💀
+- 3. [−] Speed nearly lost his hearing to a man with two fingers 😭
+- 4. [−] Speed met the only human louder than himself 😭
+- 5. [−] Speed's Spider-Sense forgot to warn his ears 😭
+
+### Clip 4 — Speed stops a costumed monster and returns a woman's purse
+
+Excellent; 31.15s; timing: slightly_early_end; 0/5 usable.
+
+- 1. [−] Speed forgot Spider-Man is supposed to use webs 💀
+- 2. [−] Speed turned a purse snatching into the Avengers finale 💀
+- 3. [−] Speed is taking this Spider-Man sh*t way too seriously 😭
+- 4. [−] Brooklyn accidentally ordered Spider-Man from Twitch 😭
+- 5. [−] Speed's Spider-Man fights crime like it's the WWE 💀
+
+### Clip 5 — Speed fights the Prowler on a rooftop
+
+Excellent; 52.78s; timing: slightly_early_end; 1/5 usable.
+
+- 1. [−] Speed decided to avenge his dad with absolutely zero superpowers 😭
+- 2. [+] Speed's version of Spider-Man is rated R for getting folded 😭
+- 3. [−] Speed got folded by the Prowler and came back for seconds 😭
+- 4. [−] Speed really put the entire Spider-Verse budget into one rooftop fight 💀
+- 5. [−] Speed really challenged the Prowler without a single web 💀
+
+### Clip 6 — Speed unmasks the Prowler and reacts to a green apple
+
+Excellent; 50.82s; timing: good; 2/5 usable.
+
+- 1. [−] Speed's uncle is dying and this man brought groceries 💀
+- 2. [−] Speed's uncle got prescribed a Granny Smith 💀
+- 3. [+] Spider-Man finally found out what keeps the doctor away 💀
+- 4. [+] Speed called for backup and got the produce department 😭
+- 5. [−] The entire Spider-Verse depends on one green apple 💀
+
+### Clip 7 — Speed unmasks as Miles Morales and acts out his father's death
+
+Excellent; 67.40s; timing: slightly_early_end; 2/5 usable.
+
+- 1. [−] Speed got the Spider-Man trauma before the superpowers 💀
+- 2. [+] Speed's Miles Morales movie has a budget of one chain 💀
+- 3. [−] Speed deserves an Oscar for screaming DAD 47 times 💀
+- 4. [−] Speed found out being Spider-Man comes with a canon event 😭
+- 5. [+] Speed got his chain back at the worst possible price 😭
+
+### Clip 8 — Costumed performer jumps from pedestrian signal in front of Speed
+
+Excellent; 25.95s; timing: good; 1/5 usable.
+
+- 1. [−] Spider-Man took the DON'T WALK sign personally 💀
+- 2. [−] Spider-Man ran out of webs in front of Speed 💀
+- 3. [−] Speed witnessed the most athletic pedestrian in human history 😭
+- 4. [−] Spider-Man really looked at a traffic light and saw a diving board 💀
+- 5. [+] Speed found a Spider-Man with absolutely zero fall damage 😭
+
+### Clip 9 — Speed has a barking face-off with a tiny dog
+
+Excellent; 18.65s; timing: good; 2/5 usable.
+
+- 1. [−] Speed just lost an argument to a dog that weighs 3 pounds 😭
+- 2. [+] Speed finally found someone who speaks his first language 💀
+- 3. [−] Speed really put on a Spider-Man suit to beef with a puppy 😭
+- 4. [+] Speed's been barking for years just to lose to this 😭
+- 5. [−] Speed picked a fight with the travel-size version of himself 😭
+
+### Clip 10 — Kid tells Speed he saw Johnny Appleseed farting in the sky
+
+Excellent; 22.02s; timing: good; 0/5 usable.
+
+- 1. [−] Speed just investigated the world's first unidentified farting object 💀
+- 2. [−] Speed's cameraman actually went looking for the airborne fart 💀
+- 3. [−] Speed just received the worst suspect description in human history 💀
+- 4. [−] Johnny Appleseed is officially wanted for air pollution 😭
+- 5. [−] Michael Jackson and Johnny Appleseed are apparently the same person 😭
+
+Next development: refine captions and first-option ranking using this benchmark; preserve V7.9 selection; make small context-dependent ending improvements during agreed editing work; implement approved V3 presentation according to roadmap. Fresh blind validation still required. Do not use more live allowance just to analyse this saved job.

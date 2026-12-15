@@ -9,6 +9,8 @@ import cloud_editor as cloud
 from Collector_V4.framing_v65 import validate_overlay,overlay_image
 from Collector_V4 import subtitles_v66 as subtitles
 import caption_position
+import edit_ranges_v80 as ranges80
+import presentation_v80 as v3
 
 PAGE=re.compile(r'page_[0-9]{3,4}\Z'); CID=re.compile(r'c[0-9]{3,6}\Z'); SHA=re.compile(r'[a-f0-9]{64}\Z')
 
@@ -91,16 +93,31 @@ def valid_choice(c,data,context=None):
     if not isinstance(data,dict):raise ValueError('Invalid review')
     a,b=data.get('start_ms'),data.get('end_ms');base=identity(c)
     low,high=(context['start_ms'],context['end_ms']) if context else (base['start_ms'],base['end_ms'])
-    if type(a) is not int or type(b) is not int or not low<=a<b<=high or not 1000<=b-a<=90000 or not max(a,base['start_ms'])<min(b,base['end_ms']):raise ValueError('Choose 1–90 seconds within available footage, overlapping the proposed clip')
+    if type(a) is not int or type(b) is not int or not low<=a<b<=high or not 1000<=b-a<=100000 or not max(a,base['start_ms'])<min(b,base['end_ms']):raise ValueError('Choose 1–100 seconds within available footage, overlapping the proposed clip')
     status=data.get('status');caption=data.get('caption');overlay=data.get('overlay');placement=data.get('placement','top');size=data.get('size',65)
     if status not in ('pending','approved','rejected') or type(overlay) is not bool:raise ValueError('Invalid review status')
     caption=validate_overlay(caption,'top' if placement=='auto' else placement,size)
     style=data.get('style','outline')
-    if style not in ('outline','boxed'):raise ValueError('Invalid caption style')
+    if style not in ('outline','boxed','v3'):raise ValueError('Invalid caption style')
     if status=='approved' and not caption:raise ValueError('Choose or write a TikTok caption before approving')
-    track,offset,subsize=subtitles.options(data.get('subtitles','off'),data.get('subtitle_offset',0),data.get('subtitle_size',54))
+    track,offset,subsize=data.get('subtitles','off'),data.get('subtitle_offset',0),data.get('subtitle_size',94 if style=='v3' else 54)
+    if style=='v3':
+        subtitles.options(track,offset)
+        if type(subsize) is not int or not 60<=subsize<=110 or placement not in ('auto','top'):raise ValueError('V3 uses automatic/top headline and subtitle size 60–110')
+    else:subtitles.options(track,offset,subsize)
     if track!='off' and overlay and placement=='bottom':raise ValueError('Use auto, top or middle caption placement with subtitles')
     choice=dict(start_ms=a,end_ms=b,status=status,caption=caption,overlay=overlay,placement=placement,size=size,**({'style':style} if 'style' in data else {}))
+    if style=='v3':
+        frame_mode=data.get('frame_mode','auto')
+        if frame_mode not in ('auto','fit'):raise ValueError('Invalid framing mode')
+        choice['frame_mode']=frame_mode
+        hint=c.get('framing',{})
+        if frame_mode=='auto' and a>=base['start_ms'] and b<=base['end_ms'] and hint.get('advisory') is True and hint.get('mode')=='crop' and all(type(hint.get(k)) is int and 0<=hint[k]<=100 for k in ('x','y')):
+            choice['crop_focus']={k:hint[k] for k in ('x','y')}
+    if style=='v3' or 'skips' in data:
+        if style!='v3' and data.get('skips'):raise ValueError('Internal cuts require V3 presentation')
+        choice['skips']=ranges80.valid_ms(data.get('skips',[]),a,b,minimum=20000 if c.get('editorial_version')=='v80' and status=='approved' else 1000)
+    if c.get('editorial_version')=='v80' and status=='approved' and b-a-sum(r['end_ms']-r['start_ms'] for r in choice.get('skips',[]))<20000:raise ValueError('Approved V8 cut must be at least 20 seconds')
     if any(k in data for k in ('subtitles','subtitle_offset','subtitle_size')):choice.update(subtitles=track,subtitle_offset=offset,subtitle_size=subsize)
     if placement=='auto' and 'resolved_placement' in data:
         if data['resolved_placement'] not in ('top','bottom') or track!='off' and data['resolved_placement']!='top':raise ValueError('Invalid resolved caption position')
@@ -114,10 +131,13 @@ def subtitle_data(folder,c,choice):
     try:
         data=subtitles.load(folder/'previews/manifest.json',c['clip_id'],choice.get('subtitles','off'),choice.get('subtitle_offset',0),interval=(choice['start_ms']/1000,choice['end_ms']/1000))
     except (OSError,KeyError,TypeError) as exc:raise ValueError('No verified timed subtitle evidence for this cut; select another track or turn subtitles off') from exc
+    if choice.get('style')=='v3':
+        data=ranges80.remap(v3.subtitle_groups(data),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
     if choice.get('subtitle_key') and (not data or subtitles.key(data,choice.get('subtitle_size',54))!=choice['subtitle_key']):raise ValueError('Subtitle evidence changed; save the review again')
     return data
 
 def resolve_position(folder,c,choice,ctx):
+    if choice.get('style')=='v3':return 'top'
     if choice['placement']!='auto':return choice['placement']
     if not choice['overlay'] or not choice['caption']:return 'top'
     source,clock=(ctx[0],ctx[1]['start_ms']) if ctx else (folder/'previews'/c['file'],round(c['start']*1000))
@@ -136,6 +156,9 @@ def save(job,page,cid,data):
     choice=valid_choice(c,data,context[1] if context else None)
     choice.pop('subtitle_key',None)  # Re-bind to the current verified cue data; never trust client identity.
     if choice['status']!='rejected':
+        if choice.get('style')=='v3' and choice['overlay'] and choice['caption']:
+            media=context[1]['media'] if context else c['media']
+            with tempfile.TemporaryDirectory() as d:v3.headline(Path(d)/'headline.png',choice['caption'],choice['size'],v3.geometry(360,640,media['width'],media['height'],choice.get('crop_focus')))
         sub=subtitle_data(folder,c,choice)
         if sub:choice['subtitle_key']=subtitles.key(sub,choice.get('subtitle_size',54))
     if choice['placement']=='auto':
@@ -219,21 +242,26 @@ def render_local(job,page,cid):
     a=(choice['start_ms']-meta['start_ms'])/1000;duration=(choice['end_ms']-choice['start_ms'])/1000
     with tempfile.TemporaryDirectory(dir=root.parent,prefix='.render-') as tmp:
         work=Path(tmp);stage=work/'result';stage.mkdir();target=stage/'video.mp4';overlay=None
-        # Deliberately label as a low-resolution review export; never pretend it is HD.
-        vf='scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=360:640:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1'
-        if sub:
-            (work/'subtitles.ass').write_text(subtitles.ass(sub,360,640,choice.get('subtitle_size',54)),encoding='utf-8');vf+=',ass=subtitles.ass'
-        cmd=['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-ss',f'{a:.3f}','-i',str(source.resolve())]
-        if choice['overlay']:
-            overlay=overlay_image(work/'caption.png',choice['caption'],placement,choice['size'],360,640,review_style=True,boxed=choice.get('style')=='boxed')
-            cmd+=['-i',str(work/'caption.png'),'-filter_complex_threads','2','-filter_complex',f'[0:v]{vf}[v0];[v0][1:v]overlay=0:0:eof_action=repeat[v]','-map','[v]']
-        else:cmd+=['-vf',vf,'-filter_threads','2','-map','0:v:0']
-        cmd+=['-map','0:a:0?','-t',f'{duration:.3f}','-c:v','libx264','-threads','2','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart','-map_metadata','-1',str(target)]
-        subprocess.run(cmd,check=True,timeout=180,cwd=work)
+        if choice.get('style')=='v3':
+            design=v3.render(source,target,work,choice,sub,meta['media'],meta['start_ms'],360)
+            duration=design['duration'];overlay=design['overlay']
+        else:
+            # Deliberately label as a low-resolution review export; never pretend it is HD.
+            vf='scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=360:640:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1'
+            if sub:
+                (work/'subtitles.ass').write_text(subtitles.ass(sub,360,640,choice.get('subtitle_size',54)),encoding='utf-8');vf+=',ass=subtitles.ass'
+            cmd=['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-ss',f'{a:.3f}','-i',str(source.resolve())]
+            if choice['overlay']:
+                overlay=overlay_image(work/'caption.png',choice['caption'],placement,choice['size'],360,640,review_style=True,boxed=choice.get('style')=='boxed')
+                cmd+=['-i',str(work/'caption.png'),'-filter_complex_threads','2','-filter_complex',f'[0:v]{vf}[v0];[v0][1:v]overlay=0:0:eof_action=repeat[v]','-map','[v]']
+            else:cmd+=['-vf',vf,'-filter_threads','2','-map','0:v:0']
+            cmd+=['-map','0:a:0?','-t',f'{duration:.3f}','-c:v','libx264','-threads','2','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart','-map_metadata','-1',str(target)]
+            subprocess.run(cmd,check=True,timeout=180,cwd=work)
         media=batch.probe(target)
         if abs(media['duration']-duration)>.25 or media['audio']!=meta['media']['audio'] or (media['width'],media['height'])!=(360,640):raise ValueError('Reviewed export media mismatch')
         subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-i',str(target),'-f','null','-'],check=True,timeout=120)
         result=dict(schema=1,key=key,review=review,media=media,sha256=batch.sha(target),bytes=target.stat().st_size,overlay=overlay,subtitles=dict(track=sub['track'],cues=len(sub['cues'])) if sub else None,quality='local_review_360p')
+        if choice.get('style')=='v3':result['presentation']=design
         cloud.atomic_json(stage/'export.json',result);os.rename(stage,root)
     return result
 
@@ -252,14 +280,30 @@ def preview_caption(job,page,cid,data):
         placement=render_position(saved)
     else:placement=resolve_position(folder,c,choice,ctx)
     seconds=(choice['start_ms']-clock)/1000
+    g=None
+    if choice.get('style')=='v3':
+        media=ctx[1]['media'] if ctx else c['media'];g=v3.geometry(360,640,media['width'],media['height'],choice.get('crop_focus'))
     with tempfile.TemporaryDirectory(prefix='streamcut-caption-frame-') as d:
         root=Path(d);frame=root/'frame.png'
-        subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-ss',f'{seconds:.3f}','-i',str(source),'-frames:v','1','-vf','scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=360:640:(ow-iw)/2:(oh-ih)/2:black,setsar=1','-filter_threads','2','-threads','1',str(frame)],check=True,timeout=30)
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2','-ss',f'{seconds:.3f}','-i',str(source),'-frames:v','1','-vf',v3.video_filter(g) if g else 'scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=360:640:(ow-iw)/2:(oh-ih)/2:black,setsar=1','-filter_threads','2','-threads','1',str(frame)],check=True,timeout=30)
         overlay=None
         if choice['overlay'] and choice['caption']:
-            overlay=overlay_image(root/'caption.png',choice['caption'],placement,choice['size'],360,640,review_style=True,boxed=choice.get('style')=='boxed')
+            overlay=v3.headline(root/'caption.png',choice['caption'],choice['size'],g) if g else overlay_image(root/'caption.png',choice['caption'],placement,choice['size'],360,640,review_style=True,boxed=choice.get('style')=='boxed')
             with Image.open(frame) as im, Image.open(root/'caption.png') as caption:
                 out=Image.alpha_composite(im.convert('RGBA'),caption.convert('RGBA'))
                 out.save(root/'result.png')
             frame=root/'result.png'
         return dict(image='data:image/png;base64,'+base64.b64encode(frame.read_bytes()).decode('ascii'),overlay=overlay,resolved_placement=placement)
+
+
+def presentation_preview(job,page,cid,data):
+    import base64
+    folder,_,c=lookup(job,page,cid,verify=True);ctx=cached(folder,c,verify=True)
+    choice=valid_choice(c,data,ctx[1] if ctx else None)
+    if choice.get('style')!='v3':raise ValueError('Select V3 presentation')
+    media=ctx[1]['media'] if ctx else c['media'];g=v3.geometry(360,640,media['width'],media['height'],choice.get('crop_focus'));sub=subtitle_data(folder,c,choice)
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)/'headline.png';overlay=None;image=None
+        if choice['overlay'] and choice['caption']:
+            overlay=v3.headline(path,choice['caption'],choice['size'],g);image='data:image/png;base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
+    return dict(image=image,layout=g,overlay=overlay,cues=sub['cues'] if sub else [],font=v3.subtitle_font()[1],timing=sub['timing'] if sub else None)

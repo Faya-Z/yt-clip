@@ -89,12 +89,12 @@ def _segments(text):
         yield text[i:end],True;i=end
     if plain:yield plain,False
 
-def overlay_image(path,text,placement,size,w,h,*,review_style=False,boxed=False):
+def overlay_image(path,text,placement,size,w,h,*,review_style=False,boxed=False,v3_bottom=None):
     from PIL import Image,ImageDraw,ImageFont
     text=validate_overlay(text,placement,size)
     if type(boxed) is not bool or boxed and not review_style:raise ValueError('Invalid overlay style')
     if not text:return None
-    scale=min(w,h)/1080;px=max(18,round(size*scale));font=ImageFont.truetype(font_path(),px)
+    scale=min(w,h)/1080;px=max(14 if v3_bottom is not None else 18,round(size*scale));font=ImageFont.truetype(font_path(),px)
     im=Image.new('RGBA',(w,h));draw=ImageDraw.Draw(im);margin=round(w*.085);maxwidth=round(w*(.70 if review_style else .78));stroke=max(1,round(px*.065));lines=[]
     fonts=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts';emoji_font=None;emoji_name=None
     for p in [fonts/'seguiemj.ttf',Path('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf')]:
@@ -132,16 +132,25 @@ def overlay_image(path,text,placement,size,w,h,*,review_style=False,boxed=False)
     line_height=round(px*1.28);height=len(lines)*line_height
     if height>h*.46:raise ValueError('Text too long for selected size; shorten text or reduce size')
     if review_style and len(lines)>3:
-        if size>40:return overlay_image(path,text,placement,max(40,size-8),w,h,review_style=True,boxed=boxed)
+        if size>40:return overlay_image(path,text,placement,max(40,size-8),w,h,review_style=True,boxed=boxed,v3_bottom=v3_bottom)
         raise ValueError('Caption too long for three readable lines; shorten it or disable overlay')
     y={'top':round(h*(.12 if review_style else .10)),'middle':round((h-height)/2),'bottom':round(h*(.69 if review_style else .77)-height)}[placement]
     for line in lines:
-        line_width=measure(line);x=margin+(maxwidth-line_width)/2
-        if boxed:
+        line_width=measure(line);x=(w-line_width)/2 if v3_bottom is not None else margin+(maxwidth-line_width)/2
+        if boxed and v3_bottom is None:
             pad=max(2,round(px*.17));draw.rounded_rectangle((round(x-pad),y-pad,round(x+line_width+pad),y+px+pad),radius=max(2,round(px*.13)),fill='white')
         for seg,emoji in _segments(line):
             ic=sprite(seg) if emoji else None
             if ic is not None:im.alpha_composite(ic,(round(x),y));x+=ic.width+max(2,px//12)
             else:draw.text((x,y),seg,font=font,fill='black' if boxed else 'white',stroke_width=0 if boxed else stroke,stroke_fill='black',anchor='lt');x+=draw.textlength(seg,font=font)
         y+=line_height
+    if v3_bottom is not None:
+        # The actual raster bounds include emoji, ascenders and descenders.
+        bbox=im.getbbox()
+        if not bbox:raise ValueError('Empty headline raster')
+        content=im.crop(bbox);pad_x=max(4,round(px*.57));pad_y=max(4,round(px*.39));bw=content.width+2*pad_x;bh=content.height+2*pad_y
+        left=(w-bw)//2;top=v3_bottom-bh
+        if left<0 or top<0 or v3_bottom>h:raise ValueError('Headline does not fit safe area')
+        im=Image.new('RGBA',(w,h));draw=ImageDraw.Draw(im);draw.rounded_rectangle((left,top,left+bw-1,top+bh-1),radius=max(3,round(px*.36)),fill='white');im.alpha_composite(content,(left+pad_x,top+pad_y))
+        im.save(path);return dict(emoji_font=emoji_name,warnings=sorted(warnings),lines=len(lines),style='v3',font_px=px,bounds=[left,top,left+bw,v3_bottom],padding=[pad_x,pad_y])
     im.save(path);return dict(emoji_font=emoji_name,warnings=sorted(warnings),lines=len(lines),**(dict(style="boxed" if boxed else "outline",font_px=px) if review_style else {}))

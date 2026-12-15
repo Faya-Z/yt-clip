@@ -120,7 +120,7 @@ class AdaptiveIntegration(unittest.TestCase):
                     return json.dumps({'decisions':rows})
                 calls.append('edit');e=json.loads(parts[1]['text']);rows=[]
                 for it in e['items']:
-                    a0,b0=it['start']+1,it['end'];refs=[f['id'] for f in e['frames'] if a0<=f['time']<=b0]
+                    a0,b0=it['start']-2,it['end']+3;refs=[f['id'] for f in e['frames'] if a0<=f['time']<=b0]
                     rows.append(dict(clip_id=it['clip_id'],outcome='propose',reason='Synthetic test only',title='Synthetic example',event_anchor='Fixture only, no real editorial judgement',start=a0,hook=a0,payoff=b0-3,end=b0,frame_refs=refs,caption_pool=dict(pool=[f'Synthetic test option {i} 😭' for i in range(20)],selected=[dict(index=i,reason='Fixture only') for i in range(5)])))
                 return json.dumps({'decisions':rows})
             def run(limit,**kwargs):
