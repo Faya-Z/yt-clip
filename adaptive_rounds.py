@@ -64,12 +64,20 @@ def all_rows(base,done):
     return [done.get(i,dict(id=i,outcome='defer',reason='Not yet assessed in this continuation')) for i in base['deferred']]
 
 
-def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause,*,initial_assessment=None):
+def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause,*,initial_assessment=None,auto_expand=False):
     root=Path(root)
     while True:
         done,pending=slots(root,base,ledger,model,initial_assessment);rows=all_rows(base,done)
         records=a.load_records(root,m,ledger,base,rows,cap)
-        st=a.state(m,ledger,base,rows,records,cap);unassessed=len(base['deferred'])-len(done);screened=len(st['screened'])-unassessed
+        st=a.state(m,ledger,base,rows,records,cap)
+        if auto_expand and st['over_budget'] and not budget.paused and budget.remaining and not budget.recoverable:
+            from analysis_config_v85 import expanded
+            new_cap=expanded(cap,m['duration'],base['conservative_seconds'])
+            if new_cap>cap:
+                emit(f'Adaptive allowance expanded {cap}s → {new_cap}s for {len(st["over_budget"])} admitted leads; not a download target.')
+                cap=new_cap;cloud.atomic_json(root/'adaptive_limit.json',dict(schema=1,additional_seconds=cap));continue
+        summary['adaptive_seconds']=cap
+        unassessed=len(base['deferred'])-len(done);screened=len(st['screened'])-unassessed
         summary.update(adaptive_selected=st['processed'],adaptive_seconds_committed=st['seconds'],adaptive_screened=screened,adaptive_unassessed=unassessed,adaptive_duplicate_hypotheses=len(st['duplicates']),adaptive_pending=len(st['pending']),adaptive_over_budget=len(st['over_budget']),adaptive_complete=not(st['pending'] or st['over_budget'] or unassessed),media_pages=len(base['pages'])+len(records),selected_events=len(base['chosen'])+len(records),planned_footage_seconds=round(base['conservative_seconds']+st['seconds'],3),deferred_events=screened+unassessed+len(st['pending'])+len(st['over_budget']))
         # Reopen durable results once per call to preserve the total count.
         summary['previews']=process(records)
@@ -84,7 +92,10 @@ def run(root,m,ledger,base,session,model,budget,cap,summary,process,emit,pause,*
         elif pending:
             # An eight-second interval with 15-second handles may use less at a
             # replay edge. Ten seconds is a conservative minimum incl. margin.
-            if min(cap,max(0,m['duration']*.89-base['conservative_seconds']))-st['seconds']<10:return
+            if min(cap,max(0,m['duration']*.89-base['conservative_seconds']))-st['seconds']<10:
+                if not auto_expand:return
+                from analysis_config_v85 import expanded
+                if expanded(cap,m['duration'],base['conservative_seconds'])<=cap:return
             if budget.paused or not budget.remaining or budget.recoverable:raise pause('Adaptive screening paused before next group; saved clips retained.')
             directory,scope,_=pending;feedback=extended_feedback(root,base,records)
             directory.mkdir(parents=True,exist_ok=True);cloud.atomic_json(directory/'feedback.json',feedback)

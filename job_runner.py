@@ -14,6 +14,7 @@ import account_store
 import edit_job as edit
 import reviewed_batch as render
 import youtube_source as yt
+import analysis_config_v85 as autoconfig
 ROOT=Path(__file__).resolve().parent
 class Pause(Exception):pass
 class EditorialRejected(ValueError):pass
@@ -236,14 +237,40 @@ def copy_atomic(src,dest):
 
 def call(args):return subprocess.call([sys.executable,*map(str,args)],cwd=ROOT)
 
-def prepare_source(root,vid,bundle=None):
+def require_visual_evidence(root, job, *, allow_text_only=False):
+    # Do not invalidate or reinterpret an old job's saved evidence or receipts.
+    _,_,packets=p.job_scope(job)
+    images=sum(len(row['images']) for row,_ in packets)
+    emit(f'Visual evidence: {images} discovery contact sheets across {len(packets)} batches.')
+    if not images:
+        if (root/'settings.json').exists() or any((root/'requests').glob('[0-9][0-9][0-9][0-9][0-9][0-9].json')):
+            emit('WARNING: saved job has no discovery images. Existing evidence and decisions retained.')
+        elif not allow_text_only:
+            raise Pause('No usable visual evidence. No AI requests sent. Recover storyboards or explicitly opt into text-only analysis.')
+        else:emit('WARNING: explicit text-only analysis; visual events may be missed.')
+    return images
+
+
+def prepare_source(root,vid,bundle=None,*,allow_text_only=False):
     source=root/'source.zip';job=root/'discovery';new_source=not source.exists()
     if bundle is not None and archive_info(bundle)['video_id']!=vid:raise ValueError('Wrong replay')
     if source.exists():
         if bundle is not None and p.digest(source)!=p.digest(bundle):raise ValueError('Source changed; use new job')
-    elif bundle is not None:copy_atomic(bundle,source)
+    elif bundle is not None:
+        if not allow_text_only and not archive_info(bundle).get('inputs',{}).get('visuals',{}).get('usable'):
+            raise Pause('Replay ZIP has no usable visual evidence. No AI requests sent; recover storyboards first.')
+        copy_atomic(bundle,source)
     else:
-        out=root/'collection';call([ROOT/'Collector_V4/replay_collect.py',yt.watch(vid),'--output',out,'--skip-chat'])
+        out=root/'collection';args=[ROOT/'Collector_V4/replay_collect.py',yt.watch(vid),'--output',out,'--skip-chat']
+        # A second explicit Start after a local storyboard validation failure
+        # may recover the visuals without fetching the transcript again.
+        for diagnostic in (out/vid).glob(f'StreamCut_Visuals_{vid}*.zip'):
+            try:
+                with zipfile.ZipFile(diagnostic) as z:old=json.loads(z.read('storyboards.json'))
+                if old.get('status')=='no_frames':args+=['--retry-visuals-only'];break
+            except (OSError,ValueError,KeyError,zipfile.BadZipFile):pass
+        # The collector itself enforces provider refusal restrictions on retries.
+        call(args)
         found=[]
         for f in (out/vid).glob(f'StreamCut_Replay_{vid}_*.zip'):
             try:
@@ -251,7 +278,10 @@ def prepare_source(root,vid,bundle=None):
                 if m['video_id']==vid and m['status'] in ('complete','partial') and any(r['usable'] for r in m['inputs'].values()):found.append((f,m))
             except (OSError,ValueError,KeyError,zipfile.BadZipFile):continue
         if not found:raise Pause('No usable replay evidence. Collection diagnostics retained.')
-        f,m=max(found,key=lambda pair:(sum(r['usable'] for r in pair[1]['inputs'].values()),pair[1]['status']=='complete',pair[0].stat().st_mtime_ns));copy_atomic(f,source)
+        f,m=max(found,key=lambda pair:(sum(r['usable'] for r in pair[1]['inputs'].values()),pair[1]['status']=='complete',pair[0].stat().st_mtime_ns))
+        if not allow_text_only and not m.get('inputs',{}).get('visuals',{}).get('usable'):
+            raise Pause('No usable storyboard images. Collection retained; no AI requests sent. Recover visual evidence before analysing.')
+        copy_atomic(f,source)
     if archive_info(source)['video_id']!=vid:raise ValueError('Wrong saved replay')
     if not job.exists():
         try:p.prepare_job(source,job,expected=vid)
@@ -302,17 +332,21 @@ def prepare_edit(root,footage,plan,signals=None):
     edit.scope(dest);return dest
 
 def preview_page(root,decisions,footage):
+    import rejection_v85 as rejection
     dest=root/'previews';bind(root/'preview_identity.json',dict(footage_sha256=p.digest(footage),decisions_sha256=fingerprint(decisions)))
     if not dest.exists():render.prepare(footage,decisions,dest)
     m=read(dest/'manifest.json')
     for c in m['clips']:
+        if rejection.rejected(root,c):continue
         if p.digest(p.safe_file(dest,c['file']))!=c['sha256']:raise ValueError('Preview changed')
     return dest/'manifest.json'
 
 def review_html(root,summary):
+    import rejection_v85 as rejection
     cards=[]
     for f in sorted(root.glob('page_*/previews/manifest.json')):
         for c in read(f)['clips']:
+            if rejection.rejected(f.parent.parent,c):continue
             rel=(f.parent/c['file']).relative_to(root).as_posix();title=html.escape(c.get('title',c['clip_id']))
             opts=''.join(f'<li><textarea readonly rows="2" onclick="this.select()">{html.escape(x)}</textarea></li>' for x in c['captions'])
             cards.append(f'<article><h2>{title}</h2><p>{c["start"]:.2f}s – {c["end"]:.2f}s · proposed</p><video controls preload="metadata" src="{html.escape(rel,quote=True)}"></video><ol>{opts}</ol></article>')
@@ -345,8 +379,9 @@ def process_page(root,i,plan,budget,session,model,signals,local=None):
     if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
     emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);return len(read(mf)['clips'])
 
-def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,adaptive_seconds=None,adaptive_initial=False):
-    root=Path(root).resolve();job=prepare_source(root,vid,bundle)
+def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,adaptive_seconds=None,adaptive_initial=False,allow_text_only=False,auto_expand=False):
+    root=Path(root).resolve();allow_text_only=allow_text_only or local is not None;job=prepare_source(root,vid,bundle,allow_text_only=allow_text_only)
+    require_visual_evidence(root,job,allow_text_only=allow_text_only)
     # Only fresh jobs opt in. An existing legacy job may have a pending
     # ranking receipt whose request hash must not change.
     strategy=root/'initial_strategy.json'
@@ -415,7 +450,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
                     for record in records:
                         if record['page'] not in processed:processed[record['page']]=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
                     return base_previews+sum(processed.values())
-                rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause,initial_assessment=assessment if reuse_admission else None)
+                rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause,initial_assessment=assessment if reuse_admission else None,auto_expand=auto_expand)
             else:
                 context=initial.feedback(root,pages) if adaptive_initial else None
                 if context is not None:
@@ -459,22 +494,29 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
         summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--auto-config',action='store_true',help='Configure analysis from replay duration and expand footage for admitted candidates');ap.add_argument('--allow-text-only',action='store_true',help='Explicit opt-in to lower confidence analysis when visual evidence is missing');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
     try:
         if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600) or (a.adaptive_seconds is not None and not valid_int(a.adaptive_seconds,60,3600)):raise ValueError('Invalid budget')
         bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
         if a.name and not re.fullmatch('[A-Za-z0-9_-]{1,40}',a.name):raise ValueError('Invalid job suffix')
         root=(a.jobs/(vid+('-'+a.name if a.name else ''))).resolve()
         with locked(root):
-            emit('Job: '+str(root));emit('Stage: Preparing saved evidence' if (root/'source.zip').is_file() else 'Stage: Collecting evidence');job=prepare_source(root,vid,bundle);emit(json.dumps(p.progress(job),indent=2))
+            emit('Job: '+str(root));emit('Stage: Preparing saved evidence' if (root/'source.zip').is_file() else 'Stage: Collecting evidence');job=prepare_source(root,vid,bundle,allow_text_only=a.allow_text_only or a.local is not None);emit(json.dumps(p.progress(job),indent=2))
             if a.prepare_only:return 0
+            require_visual_evidence(root,job,allow_text_only=a.allow_text_only or a.local is not None)
+            if a.auto_config:
+                meta=archive_info(root/'source.zip');progress=p.progress(job)
+                cfg=autoconfig.configure(root,meta['duration'],progress['total_batches'])
+                a.run_requests,a.job_requests,a.max_seconds=cfg['requests'],cfg['total'],cfg['seconds']
+                a.adaptive_seconds=read(root/'adaptive_limit.json')['additional_seconds'] if (root/'adaptive_limit.json').exists() else cfg['adaptive_seconds']
+                emit(f'Automatic analysis: {a.run_requests} requests/run, {a.job_requests} requests/job; initial {a.max_seconds}s, adaptive starts at {a.adaptive_seconds}s. Expand only for admitted leads; no clip quota.')
             budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file)
             if budget.paused or (not budget.remaining and not budget.recoverable and not (root/'settings.json').exists()):raise Pause('Job request cap reached or pause requested; no sign-in.')
             emit(f'At most {budget.remaining} cloud attempts this run. Actual plan usage varies. No paid API fallback. Keep extra credit use disabled in ChatGPT Settings > Usage.\nOnly analyze authorized media; text and still frames will be sent to OpenAI.')
             if input('Use your ChatGPT plan? Type YES: ')!='YES':return 0
             with cloud_session(saved=a.saved_account) as session:
                 model=model_for(session,a.model);emit('Selected model: '+model)
-                result=run(root,vid,budget,session,model,max_seconds=a.max_seconds,bundle=bundle,local=a.local.resolve() if a.local else None,adaptive_seconds=a.adaptive_seconds,adaptive_initial=a.adaptive_initial)
+                result=run(root,vid,budget,session,model,max_seconds=a.max_seconds,bundle=bundle,local=a.local.resolve() if a.local else None,adaptive_seconds=a.adaptive_seconds,adaptive_initial=a.adaptive_initial,allow_text_only=a.allow_text_only,auto_expand=a.auto_config)
                 if a.saved_account and result['status']=='cloud_stopped':
                     account_store.Store(p.STATE_DIR).failed(session,cloud.CloudError(result.get('reason','')))
             emit('Local review: '+str(root/'Review.html'))

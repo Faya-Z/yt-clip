@@ -72,18 +72,34 @@ def allowed(url):
     except (ValueError,TypeError):return False
     return u.scheme=='https' and not u.username and not u.password and port in (None,443) and (host=='i.ytimg.com' or host.endswith('.ytimg.com'))
 
+class SheetGeometryError(ValueError):
+    def __init__(self, geometry):
+        self.geometry=geometry
+        super().__init__('unexpected storyboard dimensions')
+
+
 def contact(raw,layout,index,ranges,duration):
     w,h,c,r=(layout[k] for k in ('width','height','columns','rows')); start=layout['ends'][index-1] if index else 0
     with Image.open(io.BytesIO(raw)) as img:
         # YouTube can crop BOTH axes on a final single-row sheet. Tiles keep their size.
         last = index == len(layout['ends'])-1
         columns, actual_rows = img.width//w, img.height//h
-        expected = math.ceil((layout['ends'][index]-start)*layout['fps']-1e-6)
+        # The advertised FPS can be a replay-wide average, not an exact
+        # per-sheet cadence. E.g. 25 tiles at 250 s and fps=1746/17441
+        # would otherwise ceil to 26. Allow only a small fractional mismatch
+        # at the capacity boundary; do not accept missing rows/columns.
+        count=(layout['ends'][index]-start)*layout['fps']
+        capacity=columns*actual_rows
+        expected=math.ceil(count-1e-6)
+        if capacity < expected and 0 < count-capacity <= min(0.5,capacity*0.02):
+            expected=capacity
         if (img.width%w or img.height%h or not 1<=actual_rows<=r or not 1<=columns<=c
                 or (not last and (columns!=c or actual_rows!=r))
-                or (columns!=c and actual_rows!=1) or columns*actual_rows < expected
+                or (columns!=c and actual_rows!=1) or capacity < expected
                 or img.width*img.height>MAX_PIXELS):
-            raise ValueError('unexpected storyboard dimensions')
+            # Numeric geometry only: never include signed URLs or provider text.
+            raise SheetGeometryError(dict(width=img.width,height=img.height,tile_width=w,tile_height=h,
+                columns=c,rows=r,expected_frames=expected,estimated_frames=round(count,4),actual_capacity=capacity))
         c=columns
         img=img.convert('RGB'); frames=[]
         for j in range(c*actual_rows):
@@ -123,7 +139,7 @@ class StopVisuals(Exception):
         self.code,self.received=code,received
         super().__init__(code)
 
-def collect(info,ranges,fetch,output,max_sheets=24,max_bytes=24*1024*1024,*,cache_dir=None,notify=None,spread=False):
+def collect(info,ranges,fetch,output,max_sheets=24,max_bytes=24*1024*1024,*,cache_dir=None,notify=None,spread=False,prior_attempt=None):
     ranges=[(float(a),float(b)) for a,b in ranges]
     if not ranges or any(not 0<=a<b<=float(info['duration']) for a,b in ranges):raise ValueError('invalid range')
     layout,picks=choose(info,ranges,max_sheets,max_bytes,spread=spread); output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
@@ -160,6 +176,7 @@ def collect(info,ranges,fetch,output,max_sheets=24,max_bytes=24*1024*1024,*,cach
                     report['errors'].append({'sheet':i,'error':exc.code})
                     report['stopped_early']=True
                     break
+                except SheetGeometryError as exc:report['errors'].append({'sheet':i,'error':'geometry_mismatch','geometry':exc.geometry})
                 except Exception as exc:report['errors'].append({'sheet':i,'error':type(exc).__name__})
                 finally:
                     if notify:notify(pos,len(picks),hit)
@@ -168,6 +185,12 @@ def collect(info,ranges,fetch,output,max_sheets=24,max_bytes=24*1024*1024,*,cach
             if not report['sheets']:report['status']='no_frames'
             report['coverage']=[{'start':a,'end':b,'frames':sum(a<=t<=b for sheet in report['sheets'] for t in sheet['timestamps'])} for a,b in ranges]
             if report['status']=='complete' and any(not x['frames'] for x in report['coverage']):report['status']='partial'
+        if prior_attempt is not None:
+            report['prior_layout_attempt']=prior_attempt
+            report['bytes_downloaded']+=prior_attempt['bytes_downloaded']
+            report['bytes_reused']+=prior_attempt['bytes_reused']
+        report['valid_sheets']=len(report['sheets'])
+        report['usable_frames']=sum(len(s['timestamps']) for s in report['sheets'])
         z.writestr('storyboards.json',json.dumps(report,indent=2))
     temp.replace(output);return report
 

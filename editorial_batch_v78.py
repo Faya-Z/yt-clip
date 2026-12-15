@@ -34,6 +34,7 @@ V78_PROMPT=edit.V78_PROMPT+GROUP_FORMAT
 PROMPT=edit.V79_PROMPT+GROUP_FORMAT
 V80_PROMPT=edit.V80_PROMPT+GROUP_FORMAT
 V84_PROMPT=edit.V84_PROMPT+GROUP_FORMAT
+V85_PROMPT=edit.V85_PROMPT+GROUP_FORMAT
 HISTORY=(V78_PROMPT,PROMPT,V80_PROMPT)
 
 def size(parts):
@@ -110,7 +111,7 @@ def checked_group(raw,m,by_name,names,*,v79=False,v80=False,v84=False):
 
 def history(root,*,create=False):
     suffix=edit.calibration80.suffix(root,create=create)
-    return HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,)
+    return HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix)
 
 def has_pending(root,model,request):
     if not request.recoverable:return False
@@ -138,7 +139,7 @@ def review(root,session,model,max_requests,request):
         if made>=max_requests:break
         if request.recoverable and not pending:continue
         def commit(raw):
-            checked=checked_group(raw,m,by_name,names,v79=prompt==PROMPT,v80=prompt.startswith(V80_PROMPT) or prompt.startswith(V84_PROMPT),v84=prompt.startswith(V84_PROMPT))
+            checked=checked_group(raw,m,by_name,names,v79=prompt==PROMPT,v80=prompt.startswith((V80_PROMPT,V84_PROMPT,V85_PROMPT)),v84=prompt.startswith((V84_PROMPT,V85_PROMPT)))
             values={name:dict(model=model,provider='ChatGPT plan',fingerprint=doc['fingerprints'][name],response=checked[name][0]) for name in names}
             if any(values[name]!=value for name,value in existing.items()):raise ValueError('Saved grouped editorial response differs')
             for name in names:

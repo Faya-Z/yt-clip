@@ -53,6 +53,8 @@ V84_CUT_RULE = """
 Continuity is the default. Leave internal_skips empty. Never remove silent reactions, stillness, comedic pauses, suspense, setup, action or entertaining aftermath. Sampled frames and captions cannot prove a seamless transition with sufficient confidence; do not automatically cut internal material in this release. Preserve the complete event within 20–100 seconds; no arbitrary extension or padding.
 """
 V84_PROMPT=V80_PROMPT+V84_CUT_RULE
+from editorial_refinement_v85 import HEADLINE_QUALITY, GAMING
+V85_PROMPT=V84_PROMPT+GAMING+HEADLINE_QUALITY
 PROMPT_HISTORY = (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,V74_PROMPT,V77_PROMPT,V78_PROMPT,V79_PROMPT,V80_PROMPT)
 
 
@@ -169,7 +171,7 @@ def evidence_fingerprint(root,e):
 
 def prompt_history(root,*,create=False):
     suffix=calibration80.suffix(root,create=create)
-    return PROMPT_HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,)
+    return PROMPT_HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix)
 
 def has_pending(root,model,request):
     if not request.recoverable:return False

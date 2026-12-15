@@ -81,6 +81,24 @@ def visuals(ydl,info,folder,max_sheets,max_mib):
     output=folder/f'StreamCut_Visuals_{vid}.zip';staged=output.with_suffix('.staged.zip')
     r=sb.collect(info,[(0,float(info['duration']))],lambda url,cap:bounded_fetch(ydl,url,cap),staged,max_sheets,max_mib*MIB,
                  cache_dir=ROOT/'.visual-cache',spread=True,notify=lambda n,total,hit:print(f'Storyboard {n}/{total}'+(' (cached)' if hit else ''),flush=True))
+    # A local geometry rejection is not a provider refusal. A second advertised
+    # layout is safe to try once, using only the remaining original sheet/byte
+    # budget. Do not switch formats after a provider/access/network failure.
+    remaining_sheets=max_sheets-r.get('requested_sheets',0)
+    remaining_bytes=max_mib*MIB-r['bytes_downloaded']
+    if (r['status']=='no_frames' and r['errors'] and all(e['error']=='geometry_mismatch' for e in r['errors'])
+            and remaining_sheets>0 and remaining_bytes>0):
+        other=dict(info,formats=[f for f in info.get('formats',[]) if f.get('format_id')!=r.get('format_id')])
+        if list(sb.layouts(other)):
+            print('Storyboard layout rejected locally; trying one alternative advertised layout within the original budget.',flush=True)
+            prior={k:r[k] for k in ('format_id','status','requested_sheets','bytes_downloaded','bytes_reused','errors')}
+            r=sb.collect(other,[(0,float(info['duration']))],lambda url,cap:bounded_fetch(ydl,url,cap),staged,remaining_sheets,remaining_bytes,
+                         cache_dir=ROOT/'.visual-cache',spread=True,prior_attempt=prior,notify=lambda n,total,hit:print(f'Alternative storyboard {n}/{total}'+(' (cached)' if hit else ''),flush=True))
+    print(f"Visual evidence: {r['valid_sheets']}/{r.get('requested_sheets',0)} valid sheets, {r['usable_frames']} usable frames ({r['status']}).",flush=True)
+    if not r['usable_frames']:
+        print('WARNING: no usable storyboard frames; visual discovery cannot be performed.',flush=True)
+        geometry=next((e['geometry'] for e in r['errors'] if 'geometry' in e),None)
+        if geometry:print('Storyboard geometry diagnostic: '+json.dumps(geometry),flush=True)
     return sb.publish_result(staged,output,r['status'])
 
 def bundle(folder,vid,entries,attempts,*,skip_chat=False):
@@ -117,13 +135,15 @@ def bundle(folder,vid,entries,attempts,*,skip_chat=False):
     finally:part.unlink(missing_ok=True)
     return dest,m
 
-def run(vid,folder,max_sheets,max_mib,*,retry=False,skip_chat=False):
+def run(vid,folder,max_sheets,max_mib,*,retry=False,skip_chat=False,retry_visuals_only=False):
     folder.mkdir(parents=True,exist_ok=True)
     sig=best(folder,vid,'signals');vis=best(folder,vid,'visuals');attempts=[]
     # Reuse existing usable partial evidence by default. Explicit retry only for incomplete non-refused sources.
     blocked=refused(sig[1]) or refused(vis[1]) or any(refused(inspect(p,vid,k)) for k,label in (('signals','Signals'),('visuals','Visuals')) for suffix in ('_partial','_diagnostic') for p in [folder/f'StreamCut_{label}_{vid}{suffix}.zip'] if p.exists())
     need_s=not sig[1] or (retry and sig[1]['status']!='success' and not blocked)
     need_v=not vis[1] or (retry and vis[1]['status']!='complete' and not blocked)
+    if retry_visuals_only:
+        need_s=False;need_v=bool(sig[1] and sig[1]['usable'] and (not vis[1] or not vis[1]['usable']))
     if blocked:need_s=need_v=False;attempts.append('previous_provider_refusal_no_retry')
     elif sig[1] and not sig[1]['usable'] and not retry and not vis[1]:
         need_v=False;attempts.append('previous_empty_attempt_preserved')
@@ -154,7 +174,7 @@ def run(vid,folder,max_sheets,max_mib,*,retry=False,skip_chat=False):
     return dest,m
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('url',nargs='?',default=yt.watch(FIRST));p.add_argument('--output',type=Path,default=ROOT/'Results_V46');p.add_argument('--max-sheets',type=int,default=160);p.add_argument('--max-mib',type=int,default=48);p.add_argument('--retry-incomplete',action='store_true');p.add_argument('--skip-chat',action='store_true');p.add_argument('--worker',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('url',nargs='?',default=yt.watch(FIRST));p.add_argument('--output',type=Path,default=ROOT/'Results_V46');p.add_argument('--max-sheets',type=int,default=160);p.add_argument('--max-mib',type=int,default=48);p.add_argument('--retry-incomplete',action='store_true');p.add_argument('--skip-chat',action='store_true');p.add_argument('--retry-visuals-only',action='store_true',help='Retry missing storyboard evidence using existing signals; never retry a provider refusal');p.add_argument('--worker',action='store_true',help=argparse.SUPPRESS);a=p.parse_args()
     vid=yt.video_id(a.url)
     if not 1<=a.max_sheets<=200 or not 1<=a.max_mib<=128:p.error('invalid storyboard budget')
     if not a.worker:
@@ -162,6 +182,6 @@ def main():
         try:py=collect.bootstrap(visual=True)
         except (OSError,subprocess.SubprocessError):print('Setup failed; send the visible error.');return 1
         return subprocess.call([str(py),str(Path(__file__).resolve()),*sys.argv[1:],'--worker'])
-    _,m=run(vid,a.output.resolve()/vid,a.max_sheets,a.max_mib,retry=a.retry_incomplete,skip_chat=a.skip_chat)
+    _,m=run(vid,a.output.resolve()/vid,a.max_sheets,a.max_mib,retry=a.retry_incomplete,skip_chat=a.skip_chat,retry_visuals_only=a.retry_visuals_only)
     return 0 if m['status']!='diagnostic' else 1
 if __name__=='__main__':raise SystemExit(main())

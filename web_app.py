@@ -17,6 +17,7 @@ import download_exports_v83 as delivery
 import caption_regeneration_v84 as regen
 import release_safety_v84 as release_safety
 import bulk_recovery_v84 as bulk_recovery
+import rejection_v85 as rejection
 import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
@@ -135,6 +136,7 @@ class Controller:
             self.serial+=1;self.lines.append({'id':self.serial,'text':line[:2000]})
     def start(self,data):
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
+        auto=data.get('auto_config') is True
         requests,total,seconds=(data.get(k) for k in ('requests','total','seconds'))
         if not all((runner.valid_int(requests,1,100),runner.valid_int(total,1,500),runner.valid_int(seconds,60,3600))):raise UserError('Check request and footage limits.')
         additional=data.get('adaptive_seconds',0)
@@ -150,8 +152,20 @@ class Controller:
                 vid=jid[:11];source=runner.yt.watch(vid)
             else:
                 source,vid=self.resolve_source(data.get('source'));jid=vid;dest=self.path(jid)
+                if source.lower().endswith('.zip') and (dest/'source.zip').is_file():
+                    old=runner.archive_info(dest/'source.zip');new=runner.archive_info(Path(source))
+                    if not old.get('inputs',{}).get('visuals',{}).get('usable') and new.get('inputs',{}).get('visuals',{}).get('usable'):
+                        jid=vid+'-visual-retry';dest=self.path(jid)
+                        if (dest/'source.zip').exists() and runner.p.digest(dest/'source.zip')!=runner.p.digest(Path(source)):raise UserError('A different visual recovery job already exists.')
             settings=small_json(dest/'settings.json',{}) or {}
             status=small_json(dest/'status.json',{}) or {}
+            cfg=runner.autoconfig.load(dest) if auto else None
+            # Preserve manual historical plans when opening an existing job.
+            if auto and settings and not cfg:
+                auto=False;seconds=settings['max_seconds'];additional=(small_json(dest/'adaptive_limit.json',{}) or {}).get('additional_seconds',0)
+                total=status.get('requests',{}).get('job_attempt_cap',total);requests=min(total,requests)
+            if cfg:
+                requests,total,seconds=cfg['requests'],cfg['total'],cfg['seconds'];additional=(small_json(dest/'adaptive_limit.json',{}) or {}).get('additional_seconds',cfg['adaptive_seconds'])
             if status.get('status') in COMPLETE:
                 if not additional or status.get('status')!='previews_ready_with_deferred_leads' or status.get('adaptive_complete') is True:raise UserError('This job already has completed results. Open its review instead.')
                 if not (dest/'media_pages.json').is_file() or not status.get('deferred_events'):raise UserError('No saved deferred candidate plan to continue.')
@@ -167,6 +181,7 @@ class Controller:
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
             args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
             if not settings:args+=['--adaptive-initial']
+            if auto:args+=['--auto-config']
             if additional:args+=['--adaptive-seconds',str(additional)]
             if model:args+=['--model',model]
             if jid!=vid:args+=['--name',jid[12:]]
@@ -209,7 +224,10 @@ class Controller:
             try:
                 with runner.locked(job):
                     if action=='context':return human.prepare(job,page,cid)
-                    if action=='save':return human.save(job,page,cid,data)
+                    if action=='save':
+                        result=human.save(job,page,cid,data)
+                        if result['status']=='rejected':rejection.remove(job,page,cid)
+                        return result
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
     def regenerate_captions(self,jid,page,cid,data):
@@ -468,6 +486,7 @@ class Controller:
             m=small_json(mf,{}) or {}
             if m.get('video_id')!=jid[:11]:continue
             for c in m.get('clips',[]):
+                if rejection.rejected(mf.parent.parent,c):continue
                 filename=c.get('file','')
                 if not isinstance(filename,str) or not CLIP.fullmatch(filename):continue
                 file=(mf.parent/filename).resolve()
@@ -490,7 +509,7 @@ class Controller:
         try:
             queue=bulk_recovery.load(p);unfinished=sum(x['status']!='complete' for x in queue['items']) if queue else 0
         except (ValueError,OSError,KeyError,TypeError):unfinished=0
-        return dict(unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+        return dict(auto_config=(p/runner.autoconfig.NAME).is_file(),unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
     def storage_status(self):
         return storage.inventory(self.jobs,self.imports,self.root)
     def evict_cache(self,jid,data):
@@ -511,7 +530,7 @@ class Controller:
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
                 d=self.saved(p.name,details=False)
-                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
+                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings','auto_config')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
         return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None,hd_authorized=workflow.authorized(self.root))
