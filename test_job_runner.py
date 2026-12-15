@@ -98,7 +98,7 @@ class SavedDataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);page=root/'page_001';folder=page/'collection'/plan['video_id'];folder.mkdir(parents=True);f=folder/f'StreamCut_Footage_{plan["video_id"]}.zip';shutil.copyfile(src,f)
             with patch.object(j,'call',side_effect=AssertionError('No network needed')):self.assertEqual(j.collect_page(page,plan),f)
-            manifest=j.preview_page(page,dec,f);self.assertEqual(len(j.read(manifest)['clips']),5)
+            manifest=j.preview_page(page,dec,f);expected=[c['clip_id'] for c in dec['cuts']];self.assertTrue(expected);self.assertEqual([c['clip_id'] for c in j.read(manifest)['clips']],expected)
             with patch.object(j.render,'prepare',side_effect=AssertionError('No render needed')):self.assertEqual(j.preview_page(page,dec,f),manifest)
-            j.review_html(root,{'status':'previews_ready'});self.assertEqual((root/'Review.html').read_text().count('<video'),5)
+            j.review_html(root,{'status':'previews_ready'});self.assertEqual((root/'Review.html').read_text().count('<video'),len(expected))
 if __name__=='__main__':unittest.main()

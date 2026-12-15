@@ -89,12 +89,13 @@ def _segments(text):
         yield text[i:end],True;i=end
     if plain:yield plain,False
 
-def overlay_image(path,text,placement,size,w,h):
+def overlay_image(path,text,placement,size,w,h,*,review_style=False,boxed=False):
     from PIL import Image,ImageDraw,ImageFont
     text=validate_overlay(text,placement,size)
+    if type(boxed) is not bool or boxed and not review_style:raise ValueError('Invalid overlay style')
     if not text:return None
     scale=min(w,h)/1080;px=max(18,round(size*scale));font=ImageFont.truetype(font_path(),px)
-    im=Image.new('RGBA',(w,h));draw=ImageDraw.Draw(im);margin=round(w*.085);maxwidth=round(w*.78);stroke=max(1,round(px*.065));lines=[]
+    im=Image.new('RGBA',(w,h));draw=ImageDraw.Draw(im);margin=round(w*.085);maxwidth=round(w*(.70 if review_style else .78));stroke=max(1,round(px*.065));lines=[]
     fonts=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts';emoji_font=None;emoji_name=None
     for p in [fonts/'seguiemj.ttf',Path('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf')]:
         if not p.is_file():continue
@@ -130,12 +131,17 @@ def overlay_image(path,text,placement,size,w,h):
     if not lines:raise ValueError('Empty text overlay')
     line_height=round(px*1.28);height=len(lines)*line_height
     if height>h*.46:raise ValueError('Text too long for selected size; shorten text or reduce size')
-    y={'top':round(h*.10),'middle':round((h-height)/2),'bottom':round(h*.77-height)}[placement]
+    if review_style and len(lines)>3:
+        if size>40:return overlay_image(path,text,placement,max(40,size-8),w,h,review_style=True,boxed=boxed)
+        raise ValueError('Caption too long for three readable lines; shorten it or disable overlay')
+    y={'top':round(h*(.12 if review_style else .10)),'middle':round((h-height)/2),'bottom':round(h*(.69 if review_style else .77)-height)}[placement]
     for line in lines:
-        x=margin+(maxwidth-measure(line))/2
+        line_width=measure(line);x=margin+(maxwidth-line_width)/2
+        if boxed:
+            pad=max(2,round(px*.17));draw.rounded_rectangle((round(x-pad),y-pad,round(x+line_width+pad),y+px+pad),radius=max(2,round(px*.13)),fill='white')
         for seg,emoji in _segments(line):
             ic=sprite(seg) if emoji else None
             if ic is not None:im.alpha_composite(ic,(round(x),y));x+=ic.width+max(2,px//12)
-            else:draw.text((x,y),seg,font=font,fill='white',stroke_width=stroke,stroke_fill='black',anchor='lt');x+=draw.textlength(seg,font=font)
+            else:draw.text((x,y),seg,font=font,fill='black' if boxed else 'white',stroke_width=0 if boxed else stroke,stroke_fill='black',anchor='lt');x+=draw.textlength(seg,font=font)
         y+=line_height
-    im.save(path);return dict(emoji_font=emoji_name,warnings=sorted(warnings),lines=len(lines))
+    im.save(path);return dict(emoji_font=emoji_name,warnings=sorted(warnings),lines=len(lines),**(dict(style="boxed" if boxed else "outline",font_px=px) if review_style else {}))

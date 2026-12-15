@@ -15,6 +15,26 @@ LEGACY_PROMPT='''You are an expert TikTok clip editor. Use sampled actual video 
 PROMPT="""You are an expert TikTok clip editor. Review the actual sampled frames, timed source captions and local audio features. These are imperfect evidence; do not claim continuous viewing or listening. Decide every item ID exactly once, even if rejected. Return only JSON {"decisions":[{"clip_id":"c0000","outcome":"propose","reason":"...","title":"...","event_anchor":"...","start":0,"hook":0,"payoff":0,"end":0,"frame_refs":[0],"caption_pool":{"pool":["20 to 30 actual caption ideas"],"selected":[{"index":0,"reason":"why it works"}]}}]}. For reject or insufficient_evidence return only clip_id, outcome, reason. Do not copy video ID, plan hash, section name or caption identity. All times are ABSOLUTE SOURCE SECONDS. For a proposed cut, preserve the actual setup, payoff and immediate reaction; avoid cutting mid-sentence or before the reaction settles, use a natural ending without padding. Keep 8–90 seconds, preferably as short as the complete event allows. The cut must overlap the proposed item interval, not an unrelated event in another part of the section. Cite actual sampled frame IDs within the cut. No invented dialogue, identity, result or joke premise. No fixed clip count. If an exciting payoff cannot be established, reject or mark insufficient evidence. Optional framing advice: {"mode":"fit" or "crop","x":50,"y":50,"reason":"...","frame_refs":[0]} as a framing field. Fit is the default; crop only if all crucial action stays visible, and cite representative frames. Check item IDs and five distinct caption indices before finishing. """+captions.POLICY
 
 
+# Preserve the exact previous prompts: request receipts include their hash.
+V72_PROMPT = PROMPT
+PROMPT = V72_PROMPT + """
+Before deciding a proposed cut, compare a shorter candidate with a context-preserving candidate using the supplied sampled evidence. Identify the earliest indispensable setup or action, the actual payoff and the end of the immediate meaningful reaction. A loud sound, chat spike, or caption pause alone is not a payoff. A silent visual gag may need almost no spoken setup; an interaction may need a longer setup. Do not force a duration target inside the allowed range. Start on the earliest compelling, understandable beat, ideally within the first 2–3 seconds; if the opening would spoil the payoff or lose necessary context, preserve the context. End after the reaction or final line resolves, before a new unrelated beat. Do not extend a clip merely because unused footage remains. Do not cut on a pause if an essential visual action or response is still unfolding. Review the independent caption tracks and audio dips as approximate corroboration only; no claim of exact word boundaries or continuous listening. If uncertain, choose a conservative complete edit and explicitly flag the uncertain boundary; if the central payoff is not supported, use insufficient_evidence. In each proposed decision include boundary_review={\"essential_start\":0,\"reaction_end\":0,\"opening_reason\":\"why this start retains necessary context\",\"ending_reason\":\"why the ending completes the event\",\"shorter_cut_reason\":\"why a shorter cut would or would not work; explain why this is the shortest complete choice\",\"uncertainty\":\"none|opening|ending|both\"}. Use absolute source seconds. essential_start must be between start and payoff; reaction_end must be between payoff and end. Avoid invented precise timing, explicitly flag uncertain edges. Prefer the selected caption to complement the actual action instead of explaining the entire joke or spoiling the surprise. Vary phrasing by the moment rather than copying a familiar opener.
+"""
+
+V73_PROMPT = PROMPT
+PROMPT = V73_PROMPT + """
+Caption calibration: write for the specific moment rather than using one meme template repeatedly. The five shortlisted options should be genuinely different readings of the scene, not synonyms of the same punchline. Consider a short dry reaction, a concrete reversal, a curiosity-led observation, a playful exaggeration or analogy, and an event-specific direct description when those fit; these are possibilities, not required slots. Vary openings naturally across nearby clips, avoid overusing 'Bro', gaming metaphors, ALL CAPS and identical emoji endings. Prefer wording that fits in one to three readable overlay lines; short captions can be stronger, but do not sacrifice a good joke to a length quota. Avoid generic hype and engagement bait. A headline should frame the action without narrating the entire payoff. User feedback favored the existing humour with modestly more variation, not a wholesale change. Do not copy example wording or infer viral performance from the style.
+"""
+
+def boundary_review(value,a,p,b):
+    # Advisory editorial reasoning, not a detector of actual completed speech.
+    if not isinstance(value,dict):raise ValueError('Invalid boundary review')
+    es,reaction=value.get('essential_start'),value.get('reaction_end')
+    if not all(map(valid_time,(es,reaction))) or not a<=es<=p<=reaction<=b:raise ValueError('Boundary review outside proposed cut')
+    keys=('opening_reason','ending_reason','shorter_cut_reason')
+    if not all(text(value.get(k),500) for k in keys) or value.get('uncertainty') not in ('none','opening','ending','both'):raise ValueError('Invalid boundary rationale')
+    return dict(essential_start=es,reaction_end=reaction,uncertainty=value['uncertainty'],**{k:value[k] for k in keys})
+
 def decode(raw,m,e):
     try:r=json.loads(raw)
     except ValueError:raise cloud.CloudError('Invalid JSON. No retry or saved decision.') from None
@@ -63,6 +83,7 @@ def validate(manifest,evidence,response):
         if not isinstance(cp,dict) or cp.get('clip_id')!=cid or cp.get('event_anchor')!=d['event_anchor']:raise ValueError('Caption pool mismatch')
         checked=captions.validate(cp)
         cuts.append(dict(clip_id=cid,start=a,end=b,title=d['title'],event_anchor=d['event_anchor'],moment_rating='approved',moment_rating_source='model_proposal_not_user_rating',edit_approval='pending',caption_approval='pending',captions=checked['captions'],caption_pool_sha256=checked['pool_sha256'],hook=h,payoff=p,frame_refs=refs))
+        if 'boundary_review' in d:cuts[-1]['boundary_review']=boundary_review(d['boundary_review'],a,p,b)
         hint=framing_hint(d.get('framing'),frames,a,b)
         if hint is not None:cuts[-1]['framing']=hint
     if seen!=set(items):raise ValueError('Incomplete edit decisions')
@@ -110,7 +131,7 @@ def has_pending(root,model,request):
     m,rows=scope(root)
     for _,e in rows:
         identity={'video_id':m['video_id'],'plan_sha256':m['plan_sha256']};parts=image_content(root,e);parts.insert(0,dict(type='input_text',text=json.dumps(identity)))
-        if any(request.has_pending(model,parts,prompt) for prompt in (LEGACY_PROMPT,PROMPT)):return True
+        if any(request.has_pending(model,parts,prompt) for prompt in (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,PROMPT)):return True
     return False
 
 def review(root,session,model,max_requests,request=cloud.respond):
@@ -127,6 +148,8 @@ def review(root,session,model,max_requests,request=cloud.respond):
         pending=False
         if hasattr(request,'has_pending'):
             if request.has_pending(model,parts,LEGACY_PROMPT):prompt=LEGACY_PROMPT;pending=True
+            elif request.has_pending(model,parts,V72_PROMPT):prompt=V72_PROMPT;pending=True
+            elif request.has_pending(model,parts,V73_PROMPT):prompt=V73_PROMPT;pending=True
             elif request.has_pending(model,parts,PROMPT):pending=True
         if dest.exists():
             prior=load(dest)

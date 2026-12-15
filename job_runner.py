@@ -5,6 +5,9 @@ from pathlib import Path
 import pipeline as p
 import discovery_v69 as discovery
 import candidate_rank as rank
+import adaptive_planner as adaptive
+import initial_planner as initial
+import adaptive_rounds as rounds
 import cloud_editor as cloud
 import account_store
 import edit_job as edit
@@ -22,7 +25,7 @@ EDITORIAL_ERRORS=frozenset({
     'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
     'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
     'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
-    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval'
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval','Invalid adaptive screening JSON','Invalid adaptive screening decisions','Invalid adaptive candidate bounds','Incomplete adaptive screening decisions','Saved adaptive screening differs','Invalid initial assessment JSON','Saved initial assessment differs'
 })
 def editorial_error(exc):
     if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
@@ -180,7 +183,7 @@ def model_for(session,requested=None):
         raise Pause('Cannot uniquely match GPT-6.3 Astra; choose an explicit advertised model slug.')
     return chosen[0]['slug']
 
-def plan_pages(m,ledger,max_seconds,local=False,order=None):
+def plan_pages(m,ledger,max_seconds,local=False,order=None,assessment=None):
     """Distinct event hypotheses, paginated; budget omissions not rejections."""
     p.v43.assert_identity(m,'package_id');p.v43.assert_identity(ledger,'ledger_id')
     if not ledger['review_complete'] or ledger['package_id']!=m['package_id'] or ledger['video_id']!=m['video_id']:raise ValueError('Incomplete discovery')
@@ -188,14 +191,33 @@ def plan_pages(m,ledger,max_seconds,local=False,order=None):
     dur=m['duration'];cap=max_seconds if local else min(max_seconds,dur*.89)
     chosen=[];deferred=[];dupes=[];pages=[];current=[];total=0;page_seconds=0
     ranked=sorted(enumerate(ledger['events']),key=lambda x:(x[1]['priority']!='high',x[1]['event_time'],x[0])) if order is None else [(i,ledger['events'][i]) for i in rank.validate({'order':order},len(ledger['events']))]
+    dispositions=None
+    if assessment is not None:
+        rows=initial.validate({'decisions':assessment},ledger);dispositions={r['id']:r for r in rows}
+        ranked=[(r['id'],ledger['events'][r['id']]) for r in rows]
     for i,e in ranked:
         a,b,t=(e[k] for k in ('start','end','event_time'))
         if not all(p.v43.number(x) for x in (a,b,t)) or not 0<=a<=t<b<=dur or not 8<=b-a<=90:raise ValueError('Invalid event')
-        if any(abs(t-x['event_time'])<8 or min(b,x['end'])-max(a,x['start'])>.65*min(b-a,x['end']-x['start']) for x in chosen):dupes.append(i);continue
-        charge=min(dur,b+15)-max(0,a-15)+2
-        if total+charge>cap:deferred.append(i);continue
-        if len(current)==6 or page_seconds+charge>540:pages.append(current);current=[];page_seconds=0
-        current.append(dict(clip_id=f'c{len(chosen):04}',start=a,end=b));total+=charge;page_seconds+=charge;chosen.append(dict(event_index=i,start=a,end=b,event_time=t))
+        if dispositions is not None:
+            row=dispositions[i]
+            if row['outcome']=='defer':deferred.append(i);continue
+            a,b=row['start'],row['end']
+            if any(adaptive.duplicate(dict(start=a,end=b,event_time=t),x) for x in chosen):dupes.append(i);continue
+        elif any(abs(t-x['event_time'])<8 or min(b,x['end'])-max(a,x['start'])>.65*min(b-a,x['end']-x['start']) for x in chosen):dupes.append(i);continue
+        item=dict(clip_id=f'c{len(chosen):04}',start=a,end=b)
+        if dispositions is not None:
+            # Distinct nearby events may share decoded source handles. Charge
+            # them once per collector page; retain the hard page/total caps.
+            trial=initial.page_charge(current+[item],dur)
+            new_page=len(current)==6 or trial>540
+            charge=initial.page_charge([item],dur) if new_page else trial-page_seconds
+            if total+charge>cap+1e-6:deferred.append(i);continue
+            if new_page:pages.append(current);current=[];page_seconds=0
+        else:
+            charge=min(dur,b+15)-max(0,a-15)+2
+            if total+charge>cap:deferred.append(i);continue
+            if len(current)==6 or page_seconds+charge>540:pages.append(current);current=[];page_seconds=0
+        current.append(item);total+=charge;page_seconds+=charge;chosen.append(dict(event_index=i,start=a,end=b,event_time=t))
     if current:pages.append(current)
     return dict(schema=1,video_id=m['video_id'],ledger_id=ledger['ledger_id'],max_seconds=max_seconds,conservative_seconds=round(total,3),chosen=chosen,deferred=deferred,duplicates=dupes,pages=[dict(schema=1,video_id=m['video_id'],duration=dur,language='',items=items) for items in pages])
 
@@ -296,11 +318,43 @@ def review_html(root,summary):
     if not cards:page+='<p>No clip previews produced yet. A paused or insufficient-evidence job is not proof that the replay has no worthwhile moments.</p>'
     (root/'Review.html').write_text(page+'</html>',encoding='utf-8')
 
-def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
+def process_page(root,i,plan,budget,session,model,signals,local=None):
+    if budget.paused:raise Pause('Pause requested before next media step.')
+    page=root/f'page_{i:03}'
+    if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
+    emit(f'Media and editing page {i}')
+    emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
+    editing=edit.finish(evidence,allow_partial=True)
+    emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
+    while editing['status']!='proposed' or edit.has_pending(evidence,model,budget):
+        if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
+        before=(editing['reviewed_sections'],budget.used,budget.recoverable)
+        editing=edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+        emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
+        if before==(editing['reviewed_sections'],budget.used,budget.recoverable):raise Pause('Editing made no progress. Check saved response and request budget.')
+    if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
+    emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);return len(read(mf)['clips'])
+
+def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,adaptive_seconds=None,adaptive_initial=False):
     root=Path(root).resolve();job=prepare_source(root,vid,bundle)
+    # Only fresh jobs opt in. An existing legacy job may have a pending
+    # ranking receipt whose request hash must not change.
+    strategy=root/'initial_strategy.json'
+    if strategy.exists():
+        if read(strategy)!={'schema':1,'strategy':'editorial_admission'}:raise ValueError('Unknown initial strategy')
+        adaptive_initial=True
+    elif adaptive_initial and not (root/'settings.json').exists() and not (root/'media_pages.json').exists():
+        write(strategy,dict(schema=1,strategy='editorial_admission'))
+        write(root/'adaptive_round_strategy.json',dict(schema=1,strategy='feedback_between_groups'))
+    else:adaptive_initial=False
     bind(root/'settings.json',dict(schema=1,video_id=vid,model=model,max_seconds=max_seconds,local_sha256=p.digest(local) if local else None))
     summary=dict(schema=1,video_id=vid,status='in_progress',previews=0)
     try:
+        if adaptive_seconds is None and (root/'adaptive_limit.json').is_file():adaptive_seconds=read(root/'adaptive_limit.json')['additional_seconds']
+        if adaptive_seconds is not None:
+            if not valid_int(adaptive_seconds,60,3600):raise ValueError('Invalid additional footage ceiling')
+            summary['adaptive_seconds']=adaptive_seconds
+            if not (root/'adaptive_limit.json').exists():write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
         emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
         while not progress['review_complete'] or (job/'active_discovery_v68.json').exists() or (job/discovery.MARKER).exists():
             if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
@@ -309,41 +363,73 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
             after=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
             if before==after:raise Pause('Discovery made no progress. Check saved response and request budget.')
         emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets))
-        if (root/'media_pages.json').exists():
+        if adaptive_initial:
+            if (root/'media_pages.json').exists() and not (root/'initial_assessment.json').exists():raise ValueError('Missing saved initial assessment')
+            assessment=initial.assess(root,m,ledger,session,model,budget)
+            pages=plan_pages(m,ledger,max_seconds,local is not None,assessment=assessment)
+            screened=sum(r['outcome']=='defer' for r in assessment)
+            summary.update(initial_strategy='editorial_admission',initial_screened=screened,initial_over_budget=len(pages['deferred'])-screened)
+            emit(f'Initial assessment: {len(assessment)-screened} worth examining, {screened} screened for now; no footage quota.')
+        elif (root/'media_pages.json').exists():
             # Preserve immutable plans created by older releases. Reproduce them
             # before accepting, never silently change the planned source ranges.
             prior=read(root/'media_pages.json');order=rank.order(root,m,ledger,session,model,budget) if (root/'candidate_ranking.json').exists() else None
             pages=plan_pages(m,ledger,max_seconds,local is not None,order)
-            if prior!=pages:raise ValueError('Saved media plan differs')
         else:
             if len(ledger['events'])>1 and not budget.remaining and not budget.recoverable and not (root/'candidate_ranking.json').exists():raise Pause('Discovery complete. Request cap reached before global candidate ranking.')
             order=rank.order(root,m,ledger,session,model,budget);pages=plan_pages(m,ledger,max_seconds,local is not None,order)
         bind(root/'media_pages.json',pages);summary.update(media_pages=len(pages['pages']),selected_events=len(pages['chosen']),planned_footage_seconds=pages['conservative_seconds'],deferred_events=len(pages['deferred']),duplicate_hypotheses=len(pages['duplicates']))
         emit(f'Footage plan: {len(pages["chosen"])} selected hypotheses, {len(pages["deferred"])} deferred, {len(pages["duplicates"])} duplicates; {pages["conservative_seconds"]:.1f}/{max_seconds} seconds including context.')
-        if not pages['pages']:
-            summary['status']='media_budget_deferred' if pages['deferred'] else 'no_media_candidates';return summary
+        if not pages['pages'] and not (adaptive_seconds is not None and pages['deferred']):
+            if budget.recoverable:raise Pause('A saved response remains unmatched. No additional footage requested.')
+            summary['status']=('previews_ready_with_deferred_leads' if adaptive_initial else 'media_budget_deferred') if pages['deferred'] else 'no_media_candidates'
+            if adaptive_initial and pages['deferred']:
+                summary['reason']='No hypotheses admitted within the current ceiling; deferred leads are unverified.'
+            return summary
         signals=next(iter(sorted((job/'review'/'sources').glob('StreamCut_Signals_*.zip'))),None)
         if signals:
             with zipfile.ZipFile(signals) as z:
                 if 'signals.json' not in z.namelist():signals=None
         for i,plan in enumerate(pages['pages'],1):
-            if budget.paused:raise Pause('Pause requested before next media step.')
-            page=root/f'page_{i:03}'
-            if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
-            emit(f'Media and editing {i}/{len(pages["pages"])}')
-            emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
-            editing=edit.finish(evidence,allow_partial=True)
-            emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
-            while editing['status']!='proposed' or edit.has_pending(evidence,model,budget):
-                if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
-                before=(editing['reviewed_sections'],budget.used,budget.recoverable)
-                editing=edit.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
-                emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
-                if before==(editing['reviewed_sections'],budget.used,budget.recoverable):raise Pause('Editing made no progress. Check saved response and request budget.')
-            if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
-            emit('Stage: Rendering');mf=preview_page(page,read(evidence/'Proposed_Edits.json'),footage);summary['previews']+=len(read(mf)['clips'])
+            summary['previews']+=process_page(root,i,plan,budget,session,model,signals,local)
+        if adaptive_seconds is not None and pages['deferred']:
+            summary['adaptive_seconds']=adaptive_seconds
+            emit('Stage: Planning')
+            if (root/'adaptive_round_strategy.json').exists():
+                if read(root/'adaptive_round_strategy.json')!=dict(schema=1,strategy='feedback_between_groups'):raise ValueError('Invalid adaptive round strategy')
+                write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
+                base_previews=summary['previews'];processed={}
+                def process_records(records):
+                    for record in records:
+                        if record['page'] not in processed:processed[record['page']]=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
+                    return base_previews+sum(processed.values())
+                rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause)
+            else:
+                context=initial.feedback(root,pages) if adaptive_initial else None
+                if context is not None:
+                    summary['feedback_events']=len(context['outcomes'])
+                    emit(f'Adaptive screening uses {len(context["outcomes"])} completed footage-review outcomes (not user approvals).')
+                rows=adaptive.screening(root,m,ledger,pages,session,model,budget,feedback=context) if context is not None else adaptive.screening(root,m,ledger,pages,session,model,budget)
+                records=adaptive.load_records(root,m,ledger,pages,rows,adaptive_seconds)
+                write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
+                def update_adaptive():
+                    st=adaptive.state(m,ledger,pages,rows,records,adaptive_seconds)
+                    summary.update(adaptive_selected=st['processed'],adaptive_seconds_committed=st['seconds'],adaptive_screened=len(st['screened']),adaptive_duplicate_hypotheses=len(st['duplicates']),adaptive_pending=len(st['pending']),adaptive_over_budget=len(st['over_budget']),adaptive_complete=not(st['pending'] or st['over_budget']),media_pages=len(pages['pages'])+len(records),selected_events=len(pages['chosen'])+len(records),planned_footage_seconds=round(pages['conservative_seconds']+st['seconds'],3),deferred_events=len(st['screened'])+len(st['pending'])+len(st['over_budget']))
+                    return st
+                update_adaptive()
+                for record in records:
+                    summary['previews']+=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
+                while True:
+                    st=update_adaptive()
+                    emit(f'Adaptive footage: {st["seconds"]:.1f}/{adaptive_seconds} additional seconds committed; {len(st["pending"])} recommended leads fit, {len(st["over_budget"])} exceed ceiling, {len(st["screened"])} screened for now.')
+                    if not st['pending']:break
+                    if budget.paused or not budget.remaining:raise Pause('Adaptive review paused before next candidate; saved clips retained.')
+                    if budget.recoverable:raise Pause('Saved response remains unmatched. No additional footage requested.')
+                    record=adaptive.save_next(root,m,ledger,pages,rows,records,adaptive_seconds)
+                    records.append(record);update_adaptive()
+                    summary['previews']+=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
         if budget.recoverable:raise Pause('A saved response remains unmatched. Previews retained; inspect pending receipt before completing the job.')
-        summary['status']='previews_ready_with_deferred_leads' if pages['deferred'] else 'previews_ready';return summary
+        summary['status']='previews_ready_with_deferred_leads' if summary['deferred_events'] else 'previews_ready';return summary
     except EditorialRejected as exc:
         summary.update(status='paused',reason=str(exc));return summary
     except (Pause,cloud.CloudError) as exc:
@@ -361,9 +447,9 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None):
         summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
     try:
-        if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600):raise ValueError('Invalid budget')
+        if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600) or (a.adaptive_seconds is not None and not valid_int(a.adaptive_seconds,60,3600)):raise ValueError('Invalid budget')
         bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
         if a.name and not re.fullmatch('[A-Za-z0-9_-]{1,40}',a.name):raise ValueError('Invalid job suffix')
         root=(a.jobs/(vid+('-'+a.name if a.name else ''))).resolve()
@@ -376,7 +462,7 @@ def main():
             if input('Use your ChatGPT plan? Type YES: ')!='YES':return 0
             with cloud_session(saved=a.saved_account) as session:
                 model=model_for(session,a.model);emit('Selected model: '+model)
-                result=run(root,vid,budget,session,model,max_seconds=a.max_seconds,bundle=bundle,local=a.local.resolve() if a.local else None)
+                result=run(root,vid,budget,session,model,max_seconds=a.max_seconds,bundle=bundle,local=a.local.resolve() if a.local else None,adaptive_seconds=a.adaptive_seconds,adaptive_initial=a.adaptive_initial)
                 if a.saved_account and result['status']=='cloud_stopped':
                     account_store.Store(p.STATE_DIR).failed(session,cloud.CloudError(result.get('reason','')))
             emit('Local review: '+str(root/'Review.html'))

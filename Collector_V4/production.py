@@ -26,7 +26,7 @@ def variant(mode,x,y,text="",placement="top",size=65,subtitle_data=None,subtitle
     if trim:name+='-cut-'+hashlib.sha256(json.dumps(list(trim)).encode()).hexdigest()[:20]
     return name
 
-def request(manifest,clip,resolution,mode,x=50,y=50,max_mib=192):
+def request(manifest,clip,resolution,mode,x=50,y=50,max_mib=192,*,verify=True):
     manifest=Path(manifest)
     if manifest.stat().st_size>2*MIB:raise ValueError('Oversized manifest')
     data=json.loads(manifest.read_text('utf-8-sig'))
@@ -38,7 +38,7 @@ def request(manifest,clip,resolution,mode,x=50,y=50,max_mib=192):
     if not all(map(base.number,(a,b,duration))) or not 0<=a<b<=duration<=86400 or not 1<=b-a<=90 or b-a>=duration*.89:raise ValueError('Invalid or whole-replay interval')
     if not re.fullmatch('[a-f0-9]{64}',c.get('sha256','')):raise ValueError('Missing preview identity')
     f=manifest.parent/c['file']
-    if f.resolve().parent!=manifest.parent.resolve() or not f.is_file() or base.sha(f)!=c['sha256']:raise ValueError('Preview identity mismatch')
+    if f.resolve().parent!=manifest.parent.resolve() or not f.is_file() or (verify and base.sha(f)!=c['sha256']):raise ValueError('Preview identity mismatch')
     v=variant(mode,x,y)
     identity=dict(schema=VERSION,video_id=vid,duration=duration,clip_id=clip,start=a,end=b,resolution=resolution,preview_sha256=c['sha256'],manifest_sha256=base.sha(manifest))
     return identity,v
@@ -87,10 +87,10 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media):
     except BaseException as exc:
         base.save(marker,dict(status='stopped',error=base.reason(exc),network_bytes=budget.received,network_requests=budget.requests,diagnostics=budget.diagnostics));raise
 
-def export(root,identity,source,source_meta,mode,x,y,text="",placement="top",size=65,subtitle_data=None,subtitle_size=54,trim=None):
+def export(root,identity,source,source_meta,mode,x,y,text="",placement="top",size=65,subtitle_data=None,subtitle_size=54,trim=None,*,review_style=False,boxed=False):
     text=framing.validate_overlay(text,placement,size)
     trim=trim_range(*(trim or (None,None)),identity['end']-identity['start'])
-    name=variant(mode,x,y,text,placement,size,subtitle_data,subtitle_size,trim);dest=root/name
+    name=variant(mode,x,y,text,placement,size,subtitle_data,subtitle_size,trim)+(('-review-v74-boxed' if boxed else '-review-v74') if review_style and text else '');dest=root/name
     if dest.exists():
         m=json.loads((dest/'export.json').read_text('utf8'))
         if m['identity']!=identity or m['source_sha256']!=source_meta['sha256'] or m['sha256']!=base.sha(dest/'video.mp4'):raise ValueError('Export identity mismatch')
@@ -114,7 +114,7 @@ def export(root,identity,source,source_meta,mode,x,y,text="",placement="top",siz
             vf+=',ass=subtitles.ass'
         cmd=['ffmpeg','-nostdin','-v','error','-xerror','-protocol_whitelist','file','-threads','2','-i',str(source.resolve())]
         if text:
-            overlay_meta=framing.overlay_image(work/'title.png',text,placement,size,ow,oh)
+            overlay_meta=framing.overlay_image(work/'title.png',text,placement,size,ow,oh,review_style=review_style,boxed=boxed)
             cmd+=['-protocol_whitelist','file','-i','title.png','-filter_complex_threads','2','-filter_complex',f'[0:v]{vf}[base];[base][1:v]overlay=0:0:eof_action=repeat[v]','-map','[v]']
         else:
             cmd+=['-map','0:v:0']

@@ -9,6 +9,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 import job_runner as runner
 import account_store
 import storage_v65 as storage
+import review_v73 as human
+import review_hd as hd
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
 from Collector_V4 import subtitles_v66 as subtitles
@@ -128,6 +130,8 @@ class Controller:
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
         requests,total,seconds=(data.get(k) for k in ('requests','total','seconds'))
         if not all((runner.valid_int(requests,1,100),runner.valid_int(total,1,500),runner.valid_int(seconds,60,3600))):raise UserError('Check request and footage limits.')
+        additional=data.get('adaptive_seconds',0)
+        if type(additional) is not int or (additional!=0 and not runner.valid_int(additional,60,3600)):raise UserError('Additional footage ceiling must be 0 or 60–3600 seconds.')
         model=data.get('model','')
         if not isinstance(model,str) or len(model)>120 or not re.fullmatch(r'[A-Za-z0-9_.:-]*',model):raise UserError('Invalid model override.')
         with self.lock:
@@ -141,7 +145,12 @@ class Controller:
                 source,vid=self.resolve_source(data.get('source'));jid=vid;dest=self.path(jid)
             settings=small_json(dest/'settings.json',{}) or {}
             status=small_json(dest/'status.json',{}) or {}
-            if status.get('status') in COMPLETE:raise UserError('This job already has completed results. Open its review instead.')
+            if status.get('status') in COMPLETE:
+                if not additional or status.get('status')!='previews_ready_with_deferred_leads' or status.get('adaptive_complete') is True:raise UserError('This job already has completed results. Open its review instead.')
+                if not (dest/'media_pages.json').is_file() or not status.get('deferred_events'):raise UserError('No saved deferred candidate plan to continue.')
+            saved_limit=small_json(dest/'adaptive_limit.json',{}) or {}
+            if saved_limit and not additional:raise UserError('Resume with an explicit additional footage ceiling.')
+            if additional and additional<status.get('adaptive_seconds_committed',0):raise UserError('The additional ceiling is below already committed footage.')
             if settings:
                 if settings.get('max_seconds')!=seconds:raise UserError('Resume using the saved footage limit.')
                 if settings.get('local_sha256') is not None:raise UserError('This earlier local-recording job must be resumed with the original CLI.')
@@ -150,6 +159,8 @@ class Controller:
             if self.auth_action or self.account_status()['status']!='connected':raise UserError('Connect ChatGPT in the account panel before starting analysis.')
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
             args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
+            if not settings:args+=['--adaptive-initial']
+            if additional:args+=['--adaptive-seconds',str(additional)]
             if model:args+=['--model',model]
             if jid!=vid:args+=['--name',jid[12:]]
             self.lines.clear();self.run=dict(job_id=jid,running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=requests,total=total,seconds=seconds,model=model)
@@ -183,6 +194,47 @@ class Controller:
             if tr0 is not None:args+=['--trim-start',str(tr0),'--trim-end',str(tr1)]
             self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='')
             self.log('Starting HD export · no cloud AI requests.\n');self.worker=threading.Thread(target=self._execute,args=(args,temp),name='streamcut-export',daemon=False);self.worker.start();return dict(self.run)
+    def review_action(self,jid,page,cid,action,data=None):
+        job=self.path(jid)
+        with self.lock:
+            if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
+            if not job.is_dir():raise UserError('Saved job not found.')
+            try:
+                with runner.locked(job):
+                    if action=='context':return human.prepare(job,page,cid)
+                    if action=='save':return human.save(job,page,cid,data)
+            except runner.Pause:raise UserError('Job is already running.') from None
+    def start_local_export(self,jid,page,cid,options=None):
+        job=self.path(jid)
+        with self.lock:
+            if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
+            folder,_,c=human.lookup(job,page,cid)
+            review=human.state(folder,c)['review']
+            if not review or review['status']!='approved':raise UserError('Approve this cut and caption first.')
+            options=options or {}
+            if not isinstance(options,dict):raise UserError('Invalid export options.')
+            res=options.get('resolution',360);cap=options.get('max_mib',192)
+            if type(res) is not int or res not in (360,720,1080):raise UserError('Invalid export resolution.')
+            if res!=360:
+                if options.get('consent') is not True:raise UserError('Confirm permission for the selected HD source interval.')
+                if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Local-recording jobs require original HD media; no automatic remote substitution.')
+                hd.approved(job,page,cid,res,cap)
+            self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='')
+            self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
+            # Exports do not accept pause, but server close uses this marker.
+            temp=tempfile.TemporaryDirectory(prefix='streamcut-local-export-');self.pause_path=Path(temp.name)/'pause'
+            def work():
+                code=1
+                try:
+                    with runner.locked(job):
+                        if res==360:human.render_local(job,page,cid)
+                        else:hd.render(job,page,cid,res,cap,consent=True)
+                    self.log('Approved export verified.');code=0
+                except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,runner.Pause) as exc:self.log('Local review export stopped: '+type(exc).__name__+' · check retained footage and settings.')
+                finally:
+                    with self.lock:
+                        self.run.update(running=False,exit_code=code,ended=int(time.time()));temp.cleanup()
+            self.worker=threading.Thread(target=work,name='streamcut-local-export',daemon=False);self.worker.start();return dict(self.run)
     def exports(self,job,page,filename):
         out=[];root=job/page/'production'/filename[:-4]
         for p in sorted(root.glob('*/*/export.json')):
@@ -240,7 +292,18 @@ class Controller:
                 if not isinstance(filename,str) or not CLIP.fullmatch(filename):continue
                 file=(mf.parent/filename).resolve()
                 if not file.is_relative_to(p) or not file.is_file():continue
-                manifests.append(dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else []))
+                row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
+                if details and human.SHA.fullmatch(c.get('sha256','')):
+                    row.update(human.state(mf.parent.parent,c));row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
+                    if row['context']:row['context']['url']=f'/context/{jid}/{pg}/{filename}'
+                    if row['local_export']:row['local_export']['url']=f'/review-export/{jid}/{pg}/{filename}'
+                    row['approved_hd']=[]
+                    # Probe exports only after an approval and when the HD cache exists.
+                    if row['review'] and row['review']['status']=='approved' and (mf.parent.parent/'review_hd'/filename[:-4]).is_dir():
+                        for res in (720,1080):
+                            result=hd.available(p,pg,filename[:-4],res,verify=False)
+                            if result:row['approved_hd'].append(dict(resolution=res,sha256=result[1]['sha256'],url=f'/approved-hd/{jid}/{pg}/{filename}/{res}'))
+                manifests.append(row)
         return dict(id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
     def storage_status(self):
         return storage.inventory(self.jobs,self.imports,self.root)
@@ -262,7 +325,7 @@ class Controller:
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
                 d=self.saved(p.name,details=False)
-                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime)})
+                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
         return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None)
@@ -316,6 +379,56 @@ def create_app(controller,host,token):
         try:return controller.start_export(jid,await req.json())
         except UserError:raise
         except (ValueError,KeyError,OSError,TypeError):raise UserError('Invalid export request.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/context')
+    def prepare_context(jid:str,page:str,cid:str):
+        try:
+            result=controller.review_action(jid,page,cid,'context');return dict(result,url=f'/context/{jid}/{page}/{cid}.mp4')
+        except UserError:raise
+        except (ValueError,KeyError,OSError,TypeError,zipfile.BadZipFile,subprocess.SubprocessError):raise UserError('Could not verify retained footage. Original previews remain unchanged.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/save')
+    def save_review(jid:str,page:str,cid:str,data:dict):
+        try:return controller.review_action(jid,page,cid,'save',data)
+        except UserError:raise
+        except ValueError as exc:raise UserError(str(exc)) from None
+        except (KeyError,OSError,TypeError):raise UserError('Could not save review; check the clip and retained footage.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/caption-preview')
+    def caption_preview(jid:str,page:str,cid:str,data:dict):
+        try:return human.preview_caption(controller.path(jid),page,cid,data)
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):raise UserError('Could not render caption preview. Check available footage and caption length.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/export')
+    def start_local_export(jid:str,page:str,cid:str,data:dict):
+        try:return controller.start_local_export(jid,page,cid,data)
+        except UserError:raise
+        except (ValueError,KeyError,OSError,TypeError):raise UserError('Invalid local review export.') from None
+    @app.get('/context/{jid}/{page}/{filename}')
+    @app.head('/context/{jid}/{page}/{filename}')
+    def context_media(jid:str,page:str,filename:str):
+        if not CLIP.fullmatch(filename):raise HTTPException(404)
+        try:
+            folder,_,c=human.lookup(controller.path(jid),page,filename[:-4]);cached=human.cached(folder,c,verify=True)
+            if cached is None:raise ValueError('No context')
+            return FileResponse(cached[0],media_type='video/mp4')
+        except (UserError,ValueError,KeyError,OSError,TypeError):raise HTTPException(404,'Verified context unavailable') from None
+    @app.get('/review-export/{jid}/{page}/{filename}')
+    @app.head('/review-export/{jid}/{page}/{filename}')
+    def review_export(jid:str,page:str,filename:str):
+        if not CLIP.fullmatch(filename):raise HTTPException(404)
+        try:
+            folder,_,c=human.lookup(controller.path(jid),page,filename[:-4]);state=human.state(folder,c)
+            if not state['local_export']:raise ValueError('No export')
+            root,_=human.rendered_path(folder,c,state['review']);path=human.inside(root/'video.mp4',folder)
+            if human.batch.sha(path)!=state['local_export']['sha256']:raise ValueError('Changed export')
+            return FileResponse(path,media_type='video/mp4')
+        except (UserError,ValueError,KeyError,OSError,TypeError):raise HTTPException(404,'Verified reviewed export unavailable') from None
+    @app.get('/approved-hd/{jid}/{page}/{filename}/{res}')
+    @app.head('/approved-hd/{jid}/{page}/{filename}/{res}')
+    def approved_hd(jid:str,page:str,filename:str,res:int):
+        if not CLIP.fullmatch(filename) or res not in (720,1080):raise HTTPException(404)
+        try:
+            result=hd.available(controller.path(jid),page,filename[:-4],res)
+            if not result or human.batch.sha(result[0])!=result[1]['sha256']:raise ValueError('No verified export')
+            return FileResponse(result[0],media_type='video/mp4')
+        except (UserError,ValueError,KeyError,OSError,TypeError):raise HTTPException(404,'Approved HD export unavailable') from None
     @app.get('/export/{jid}/{page}/{clip}/{res}/{variant}/video.mp4')
     @app.head('/export/{jid}/{page}/{clip}/{res}/{variant}/video.mp4')
     def export_media(jid:str,page:str,clip:str,res:str,variant:str):
@@ -358,6 +471,16 @@ def create_app(controller,host,token):
         finally:
             if temp:temp.unlink(missing_ok=True)
             controller.upload_lock.release()
+    @app.get('/review-subtitles/{jid}/{page}/{cid}/srt')
+    def review_subtitles(jid:str,page:str,cid:str):
+        try:
+            folder,_,c=human.lookup(controller.path(jid),page,cid,verify=True)
+            saved=human.state(folder,c)['review']
+            if not saved or saved['status']=='rejected':raise ValueError('No saved review')
+            data=human.subtitle_data(folder,c,saved)
+            if not data:raise ValueError('Subtitles disabled')
+            return Response(subtitles.sidecar(data,'srt'),media_type='text/plain',headers={'Content-Disposition':f'attachment; filename="{cid}_review.srt"'})
+        except (UserError,ValueError,KeyError,OSError,TypeError):raise HTTPException(404,'Timed subtitles unavailable for saved cut') from None
     @app.get('/subtitles/{jid}/{page}/{clip}/{kind}')
     def subtitle_media(jid:str,page:str,clip:str,kind:str,track:str='primary',offset_ms:int=0):
         if not PAGE.fullmatch(page) or not CLIP.fullmatch(clip+'.mp4') or kind not in ('vtt','srt') or track not in subtitles.TRACKS:raise HTTPException(404)

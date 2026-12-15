@@ -21,28 +21,39 @@ def read(p,root):
 def digest(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
+def cache_roots(job,page):
+    for kind in ('production','review_hd'):
+        prod=page/kind
+        if not safe_dir(prod,job):continue
+        for clip in prod.iterdir():
+            if not CLIP.fullmatch(clip.name) or not safe_dir(clip,job):continue
+            for root in clip.iterdir():
+                if not safe_dir(root,job):continue
+                if kind=='production' and root.name in ('720','1080'):yield root,clip.name,int(root.name),False
+                elif kind=='review_hd' and re.fullmatch('[a-f0-9]{24}',root.name):yield root,clip.name,None,True
+
+REVIEW_VARIANT=re.compile(VARIANT.pattern.removesuffix(r'\Z')+r'(?:-review-v74(?:-boxed)?)?\Z')
+
 def caches(job):
     job=Path(job).resolve()
     for page in job.glob('page_*'):
         if not PAGE.fullmatch(page.name) or not safe_dir(page,job):continue
-        prod=page/'production'
-        if not safe_dir(prod,job):continue
-        for clip in prod.iterdir():
-            if not CLIP.fullmatch(clip.name) or not safe_dir(clip,job):continue
-            for res in ('720','1080'):
-                root=clip/res
-                if not safe_dir(root,job):continue
-                try:
-                    files=[root/'source.mp4',root/'source.json',root/'attempt.json']
-                    if not all(regular(p,root) for p in files):continue
-                    meta=read(files[1],root);attempt=read(files[2],root);identity=meta.get('identity',{})
-                    if attempt.get('status')!='complete' or identity.get('clip_id')!=clip.name or identity.get('resolution')!=int(res) or identity.get('video_id')!=job.name[:11]:continue
-                    for variant in root.iterdir():
-                        if not VARIANT.fullmatch(variant.name) or not safe_dir(variant,root):continue
-                        export=read(variant/'export.json',root);video=variant/'video.mp4'
-                        if export.get('variant')==variant.name and export.get('identity')==identity and export.get('source_sha256')==meta.get('sha256') and regular(video,root) and export.get('bytes')==video.stat().st_size and re.fullmatch('[a-f0-9]{64}',export.get('sha256','')):
-                            yield root,files,meta,video,export;break
-                except (OSError,ValueError,TypeError):continue
+        for root,cid,res,review in cache_roots(job,page):
+            try:
+                files=[root/'source.mp4',root/'source.json',root/'attempt.json']
+                if not all(regular(p,root) for p in files):continue
+                meta=read(files[1],root);attempt=read(files[2],root);identity=meta.get('identity',{})
+                if attempt.get('status')!='complete' or identity.get('clip_id')!=cid or identity.get('video_id')!=job.name[:11]:continue
+                if review:
+                    if identity.get('resolution') not in (720,1080) or hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()[:24]!=root.name:continue
+                elif identity.get('resolution')!=res:continue
+                for variant in root.iterdir():
+                    pattern=REVIEW_VARIANT if review else VARIANT
+                    if not pattern.fullmatch(variant.name) or not safe_dir(variant,root):continue
+                    export=read(variant/'export.json',root);video=variant/'video.mp4'
+                    if export.get('variant')==variant.name and export.get('identity')==identity and export.get('source_sha256')==meta.get('sha256') and regular(video,root) and export.get('bytes')==video.stat().st_size and re.fullmatch('[a-f0-9]{64}',export.get('sha256','')):
+                        yield root,files,meta,video,export;break
+            except (OSError,ValueError,TypeError,AttributeError):continue
 
 def inventory(jobs,imports,root):
     root=Path(root).resolve();jobs=Path(jobs);imports=Path(imports)
@@ -56,7 +67,7 @@ def inventory(jobs,imports,root):
                 try:
                     if not regular(p,base):continue
                     size=p.stat().st_size;totals[key]+=size
-                    if key=='jobs_bytes' and 'production' in p.relative_to(base).parts:
+                    if key=='jobs_bytes' and any(part in ('production','review_hd','human_exports') for part in p.relative_to(base).parts):
                         if name=='source.mp4':totals['hd_source_bytes']+=size
                         elif name=='video.mp4':totals['export_bytes']+=size
                 except OSError:continue

@@ -19,14 +19,19 @@ def options(track,offset_ms=0,size=54):
     if track not in ('off',*TRACKS) or type(offset_ms) is not int or not -2000<=offset_ms<=2000 or type(size) is not int or not 36<=size<=72:raise ValueError('Invalid subtitle settings')
     return track,offset_ms,size
 
-def load(manifest,clip,track,offset_ms=0):
+def load(manifest,clip,track,offset_ms=0,*,interval=None):
     options(track,offset_ms)
     if track=='off':return None
     manifest=Path(manifest).resolve();root=manifest.parent.parent
     if not re.fullmatch(r'c[0-9]{3,6}',clip):raise ValueError('Invalid clip')
     m=read(manifest,root);cs=[c for c in m['clips'] if c.get('clip_id')==clip and c.get('file')==clip+'.mp4']
     if len(cs)!=1:raise ValueError('Unknown clip')
-    a,b=cs[0]['start'],cs[0]['end'];duration=b-a
+    a,b=cs[0]['start'],cs[0]['end']
+    if interval is not None:
+        if not isinstance(interval,(tuple,list)) or len(interval)!=2 or not all(finite(v) for v in interval):raise ValueError('Invalid subtitle interval')
+        a,b=interval
+        if max(a,cs[0]['start'])>=min(b,cs[0]['end']):raise ValueError('Subtitle interval must overlap proposal')
+    duration=b-a
     if not finite(a) or not finite(b) or not 0<=a<b<=m.get('source_duration',86400) or not 1<=duration<=90:raise ValueError('Invalid cut')
     e_root=root/'editing';em=read(e_root/'manifest.json',root)
     if em.get('schema')!=1 or em.get('video_id')!=m['video_id']:raise ValueError('Subtitle source mismatch')
