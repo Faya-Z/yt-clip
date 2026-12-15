@@ -29,6 +29,9 @@ V78_VISUAL_PROMPT = V78_PROMPT + """ The additional contact sheets contain only 
 
 V79_PROMPT=V78_PROMPT+policy.SELECTION
 V79_VISUAL_PROMPT=V78_VISUAL_PROMPT+policy.SELECTION
+from editorial_policy_v86 import CONTEXT, SCREENING
+V86_PROMPT=V79_PROMPT+CONTEXT+SCREENING
+V86_VISUAL_PROMPT=V79_VISUAL_PROMPT+CONTEXT+SCREENING
 
 def all_base(m, ledger, order):
     return dict(schema=1, video_id=m['video_id'], ledger_id=ledger['ledger_id'], chosen=[],
@@ -110,6 +113,9 @@ def assess(root,m,ledger,session,model,budget):
                 enriched=visuals.content(root,m,ledger,parts)
                 if enriched is not None:
                     parts=enriched;prompt=V78_VISUAL_PROMPT if budget.has_pending(model,parts,V78_VISUAL_PROMPT) else V79_VISUAL_PROMPT
+    # Old receipt hashes remain recoverable; fresh requests use context policy.
+    if mode=='combined' and not budget.has_pending(model,parts,prompt):
+        prompt=V86_VISUAL_PROMPT if prompt==V79_VISUAL_PROMPT else (V86_PROMPT if prompt==V79_PROMPT else prompt+CONTEXT+SCREENING)
     if path.exists():
         rows=checked()
         if mode!='combined' or not budget.has_pending(model,parts,prompt):return rows

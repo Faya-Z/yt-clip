@@ -17,7 +17,17 @@ import youtube_source as yt
 import analysis_config_v85 as autoconfig
 ROOT=Path(__file__).resolve().parent
 class Pause(Exception):pass
-class EditorialRejected(ValueError):pass
+class EditorialRejected(ValueError):
+    def __init__(self,message,reason=None):
+        super().__init__(message);self.reason=reason
+
+# Only response-schema errors may receive a bounded repair. Never retry an
+# access error, provider error, cap, user pause, or identity/checkpoint conflict.
+REPAIRABLE_DISCOVERY=frozenset({'Invalid JSON','invalid block decision','invalid decision','invalid event','incomplete response; missing blocks are not reviewed','event outside reviewed scope','missing event rationale','invalid priority','missing evidence','invalid evidence reference','evidence outside block','evidence unrelated in time'})
+
+def discovery_repair_allowed(exc,budget,consecutive):
+    return (exc.reason in REPAIRABLE_DISCOVERY and consecutive==0 and budget.discovery_repairs<3 and budget.remaining>0 and not budget.recoverable and not budget.paused)
+
 
 # Only fixed validation messages enter logs. Never expose arbitrary response text.
 EDITORIAL_ERRORS=frozenset({
@@ -27,7 +37,7 @@ EDITORIAL_ERRORS=frozenset({
     'incomplete response; missing blocks are not reviewed','batch scope mismatch','evidence identity mismatch',
     'Edit response identity mismatch','Missing decisions','Invalid edit decision','Invalid edit bounds',
     'Missing editorial anchor','Invalid frame references','Caption pool mismatch','Incomplete edit decisions',
-    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval','Invalid adaptive screening JSON','Invalid adaptive screening decisions','Invalid adaptive candidate bounds','Incomplete adaptive screening decisions','Saved adaptive screening differs','Invalid initial assessment JSON','Saved initial assessment differs','Invalid grouped editorial JSON','Invalid grouped editorial envelope','Invalid grouped editorial section','Invalid grouped editorial section identity','Incomplete grouped editorial response','Saved grouped editorial response differs'
+    'Model did not return valid JSON; no output committed. No retry.','Invalid JSON. No retry or saved decision.','Saved identity differs','Invalid ranking JSON','Incomplete or invalid candidate ranking','Edit outside candidate interval','invalid caption review identity','event anchor required','brainstorm 20–30 options','invalid caption text','select exactly five options','invalid selected index','editorial reason required','duplicate selected captions','do not imply user approval','Invalid adaptive screening JSON','Invalid adaptive screening decisions','Invalid adaptive candidate bounds','Incomplete adaptive screening decisions','Saved adaptive screening differs','Invalid initial assessment JSON','Saved initial assessment differs','Invalid grouped editorial JSON','Invalid grouped editorial envelope','Invalid grouped editorial section','Invalid grouped editorial section identity','Incomplete grouped editorial response','Saved grouped editorial response differs','Copied benchmark headline'
 })
 def editorial_error(exc):
     if isinstance(exc,json.JSONDecodeError):return 'Invalid JSON'
@@ -94,7 +104,7 @@ class RequestBudget:
     def __init__(self,root,limit,total_limit,request=None,stop_path=None):
         if not valid_int(limit,1,100) or not valid_int(total_limit,1,500):raise ValueError('Invalid request cap')
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
-        self.limit=limit;self.total_limit=total_limit;self.stop_path=Path(stop_path) if stop_path else None;self.used=0;self.request=request or cloud.respond;self.entries=[]
+        self.limit=limit;self.total_limit=total_limit;self.stop_path=Path(stop_path) if stop_path else None;self.used=0;self.discovery_repairs=0;self.request=request or cloud.respond;self.entries=[]
         for f in sorted(self.root.glob('*.json')):
             r=read(f);i=len(self.entries)+1
             if f.name!=f'{i:06}.json' or r['attempt']!=i or r['status'] not in ('submitted','received','failed','interrupted'):raise ValueError('Invalid request journal')
@@ -164,7 +174,7 @@ class RequestBudget:
             attempt=next(r['attempt'] for r in reversed(self.entries) if r.get('request_sha256')==key and r.get('response_sha256')==checksum and r.get('status')=='received')
             write(self.root/'rejected'/f'{attempt:06}.json',dict(attempt=attempt,request_sha256=key,response_sha256=checksum,reason=detail,raw=raw))
             cloud.retry_file_lock(dest.unlink,missing_ok=True)
-            raise EditorialRejected('Editorial response rejected: '+detail+'. Saved in requests/rejected; no automatic retry.') from None
+            raise EditorialRejected('Editorial response rejected: '+detail+'. Saved in requests/rejected.',reason=detail) from None
         # Mark the exact receipt committed before deleting it. A crash during
         # cleanup will be reconciled on restart without a duplicate request.
         checksum=hashlib.sha256(raw.encode()).hexdigest()
@@ -403,10 +413,21 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
             summary['adaptive_seconds']=adaptive_seconds
             if not (root/'adaptive_limit.json').exists():write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
         emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
+        consecutive_repairs=0
         while not progress['review_complete'] or (job/'active_discovery_v68.json').exists() or (job/discovery.MARKER).exists():
             if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
             before=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
-            progress=discovery.review(job,session,model,max(1,min(10,budget.remaining)),request=budget);summary['discovery']=progress
+            try:
+                # One dispatch at a time so a successful group resets the
+                # consecutive retry limit; valid partial decisions stay saved.
+                progress=discovery.review(job,session,model,1,request=budget)
+            except EditorialRejected as exc:
+                if not discovery_repair_allowed(exc,budget,consecutive_repairs):raise
+                budget.discovery_repairs+=1;consecutive_repairs+=1
+                progress=p.progress(job);summary['discovery']=progress
+                emit(f'Automatic discovery repair {budget.discovery_repairs}/3: retry only unfinished decisions; validated blocks retained.')
+                continue
+            consecutive_repairs=0;summary['discovery']=progress
             after=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
             if before==after:raise Pause('Discovery made no progress. Check saved response and request budget.')
         emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets))

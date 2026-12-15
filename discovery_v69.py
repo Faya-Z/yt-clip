@@ -21,7 +21,9 @@ PROMPT=V76_PROMPT+""" Seek genuinely stand-out, specific moments that would work
 V78_PROMPT=PROMPT
 V79_PROMPT=V78_PROMPT+policy.SELECTION
 from editorial_refinement_v85 import GAMING
-PROMPT=V79_PROMPT+GAMING
+V85_PROMPT=V79_PROMPT+GAMING
+from editorial_policy_v86 import CONTEXT, DISCOVERY
+PROMPT=V79_PROMPT+CONTEXT+DISCOVERY
 
 def fingerprint(model,parts,prompt):
     return hashlib.sha256(json.dumps(dict(model=model,content=parts,instructions=prompt),sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
@@ -160,6 +162,7 @@ def review(job,session,model,max_requests,*,request):
             if request.has_pending(model,parts,V76_PROMPT):prompt=V76_PROMPT
             elif request.has_pending(model,parts,V78_PROMPT):prompt=V78_PROMPT
             elif request.has_pending(model,parts,V79_PROMPT):prompt=V79_PROMPT
+            elif request.has_pending(model,parts,V85_PROMPT):prompt=V85_PROMPT
             if not request.has_pending(model,parts,prompt):
                 if request.recoverable:raise cloud.CloudError('Saved discovery response cannot be matched. No new request sent.')
                 marker.unlink();return p.progress(job)

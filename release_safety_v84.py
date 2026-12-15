@@ -13,7 +13,7 @@ def exact_duplicates(cuts):
     kept=[];rejected=[]
     def anchor(c):return ' '.join(re.findall(r'\w+',c.get('event_anchor','').casefold()))
     def duplicate(a,b):
-        return (a.get('editorial_version')==b.get('editorial_version')=='v84' and bool(anchor(a)) and anchor(a)==anchor(b) and abs(a['payoff']-b['payoff'])<=2 and max(0,min(a['end'],b['end'])-max(a['start'],b['start']))>=.85*min(a['end']-a['start'],b['end']-b['start']))
+        return (a.get('editorial_version') in ('v84','v86') and b.get('editorial_version') in ('v84','v86') and bool(anchor(a)) and anchor(a)==anchor(b) and abs(a['payoff']-b['payoff'])<=2 and max(0,min(a['end'],b['end'])-max(a['start'],b['start']))>=.85*min(a['end']-a['start'],b['end']-b['start']))
     def score(c):
         r=c.get('boundary_review',{});return (r.get('uncertainty')=='none',r.get('reaction_end',c['payoff']),len(set(c.get('frame_refs',[]))),-abs(c['end']-r.get('reaction_end',c['end'])))
     for c in cuts:

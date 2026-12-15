@@ -97,6 +97,7 @@ def screening(root,m,ledger,base,session,model,budget,feedback=None,*,only_ids=N
     legacy_prompt=prompt
     fresh_prompt=legacy_prompt+policy.SELECTION
     visual_prompt=fresh_prompt+evidence.INSTRUCTIONS
+    from editorial_policy_v86 import CONTEXT, SCREENING
     ids=eligible(ledger,base)
     if only_ids is not None:
         if not isinstance(only_ids,list) or not only_ids or len(only_ids)>20 or len(set(only_ids))!=len(only_ids) or not set(only_ids)<=set(ids):raise ValueError('Invalid adaptive round scope')
@@ -120,7 +121,8 @@ def screening(root,m,ledger,base,session,model,budget,feedback=None,*,only_ids=N
         if budget.has_pending(model,parts,legacy_prompt):return parts,legacy_prompt
         if budget.has_pending(model,parts,fresh_prompt):return parts,fresh_prompt
         enriched=evidence.content(root,source_root,m,ledger,parts)
-        return enriched,visual_prompt if enriched!=parts else fresh_prompt
+        current=visual_prompt if enriched!=parts else fresh_prompt
+        return enriched,current if budget.has_pending(model,enriched,current) else current+CONTEXT+SCREENING
     while True:
         prompt=fresh_prompt
         if active.exists():

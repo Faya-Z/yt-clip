@@ -1,10 +1,10 @@
-# StreamCut V8.5 — local release candidate
+# StreamCut V8.6 — context-aware editorial test build
 
 StreamCut converts authorized YouTube replays into selected, reviewed short-form videos. It runs locally in Windows and uses the connected ChatGPT plan for editorial analysis only. No paid API fallback or automatic publishing.
 
 ## Start and use
 
-1. Install the V8.5 Windows test kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V8.5 TEST.
+1. Install the V8.6 Windows test kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V8.6 TEST.
 2. Workspace: paste an authorized replay URL, confirm permission and start analysis. Automatic analysis settings are enabled by default; the duration and discovery batch count determine initial limits, with additional footage expanded only for admitted leads. Chat replay is off. Keep additional purchased credits disabled. Use the existing connected account and saved model settings.
 3. Clip review: watch a clip, choose one of its five headlines in the dropdown, and adjust the start/end only if needed. Regenerate captions is optional, explicitly confirmed, and uses one request from the job's saved cap. Original options remain available. Use the ratings to report actual feedback; regeneration does not prove quality.
 4. Approve & export: 1080p by default, selected HD source interval only. Approve multiple clips using Select clips. Completed files are verified, then saved as short lowercase underscore-separated names in Downloads/StreamCut (or your configured folder). Older copies stay unchanged. If a copy fails, the verified job archive stays available; retry from Exports or Resume unfinished exports. Unchanged exports are reused. Progress is visible during the operation.
@@ -12,8 +12,8 @@ StreamCut converts authorized YouTube replays into selected, reviewed short-form
 
 ## Release scope
 
-- Preserve the 23 individually approved headlines (original 13 primary examples), rejected examples, V7.9 discovery/ranking policy, 20–100 second fresh-cut duration and approved V3 presentation.
-- New automatic cuts remain continuous in V8.4: sampled evidence is not adequate to establish sufficiently safe internal edits. Existing approved cuts are untouched; Restore continuous clip is available for earlier internal cuts.
+- Preserve the original 23 individually approved headlines and two newly approved GTA headlines. Fresh discovery, ranking, screening and final review share a context-aware editorial policy; 20–100 second fresh-cut duration and approved V3 presentation remain unchanged.
+- New automatic cuts remain continuous: sampled evidence is not adequate to establish sufficiently safe internal edits. Existing approved cuts are untouched; Restore continuous clip is available for earlier internal cuts.
 - New duplicate proposals are combined only for matching event anchors, nearly identical payoffs and substantial overlap within one review page. Cross-page semantic duplicate and missed-moment quality still require fresh validation; existing adaptive duplicate checks remain in place.
 - Minor subtitle spelling corrections require matching creator-caption corroboration, same language/timing and a tiny allowlist of unambiguous typo corrections. No manual subtitle editor, speaker-separation rebuild or guessed dialogue.
 - Installer archives recognised untracked pre-web collector leftovers and omits development-only tests/benchmark tools from the runtime checkout. Active modules, saved Jobs, settings, dependencies, feedback, reusable media, Git history and exports are preserved. Startup cleanup removes only recognised stale temporary renderer files in idle jobs. No automatic job/archive eviction.
@@ -23,3 +23,8 @@ Read `StreamCut-editorial-specification.md` and `StreamCut-development-checkpoin
 
 ## V8.5 missing storyboard recovery
 For the GTA replay, with the application idle, run from the installation root: `py -3 .\Collector_V4\replay_collect.py "https://www.youtube.com/watch?v=91c96JtcIFg" --output ".\Jobs\91c96JtcIFg\collection" --retry-visuals-only --skip-chat`. This uses existing signals, no AI requests. Check actual usable frame count. If successful, paste the new replay ZIP absolute path into Workspace; a separate visual-retry job preserves the original. Do not retry provider refusals.
+
+## V8.6 editorial and reliability changes
+Fresh analysis infers activity per moment within existing requests: gameplay achievement requires an entertaining reaction, exceptional commentary may stand alone but visual entertainment is preferred, and the intended audience is broad. Screening distinguishes supported strong leads, selectively investigated uncertain leads with concrete evidence, and weak leads; no target count. Final judgement must establish entertainment before captions. New headline instructions emphasize natural independent angles and truthful sensational fallback. Local lexical checks can substitute explicitly model-vetted reserves for copies and near matches; an unresolved exact benchmark copy is rejected, not silently presented. Near matches are only advisory when no suitable reserve exists.
+Malformed discovery responses automatically retry unfinished decisions once per consecutive failure, at most three repairs per run and within the existing request caps. Other invalid editorial responses, provider errors, permission/access failures and identity conflicts retain safe-stop behavior. Prior saved prompts remain recoverable; completed jobs do not change. No additional classification call.
+Test on a fresh short authorized replay in a different format (prefer 30–60 minutes), then compare original captions, selection and timing against user-labelled GTA and IRL benchmarks. Live editorial quality is not validated by mock tests.

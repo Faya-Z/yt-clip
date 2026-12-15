@@ -13,6 +13,8 @@ PROMPT='''You are choosing which moments in a long stream deserve LIMITED footag
 
 V78_PROMPT=PROMPT
 PROMPT=V78_PROMPT+policy.SELECTION
+from editorial_policy_v86 import CONTEXT
+V86_PROMPT=PROMPT+CONTEXT
 
 def validate(raw,count):
     if isinstance(raw,str):
@@ -45,10 +47,10 @@ def order(root,m,ledger,session,model,budget):
         saved=p.load(path)
         if any(saved.get(k)!=v for k,v in identity.items()):raise ValueError('Saved ranking identity differs')
         validate({'order':saved.get('order')},n)
-        if not any(budget.has_pending(model,content_for(m,ledger),pr) for pr in (V78_PROMPT,PROMPT)):return saved['order']
+        if not any(budget.has_pending(model,content_for(m,ledger),pr) for pr in (V78_PROMPT,PROMPT,V86_PROMPT)):return saved['order']
     if n<=1:return list(range(n))
     parts=content_for(m,ledger)
-    prompt=V78_PROMPT if budget.has_pending(model,parts,V78_PROMPT) else PROMPT
+    prompt=next((pr for pr in (V78_PROMPT,PROMPT,V86_PROMPT) if budget.has_pending(model,parts,pr)),V86_PROMPT)
     def commit(raw):
         ranking=validate(raw,n);value=dict(**identity,order=ranking)
         if path.exists():
