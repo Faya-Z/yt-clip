@@ -12,7 +12,7 @@ def threads():
     # Leave capacity for the UI; do not force all stages to two threads.
     return max(2,min(8,(os.cpu_count() or 4)-1))
 
-def run_ffmpeg(cmd,*,cwd=None,duration,phase='rendering',callback=None,cancel=None,timeout=900):
+def run_ffmpeg(cmd,*,cwd=None,duration,phase='rendering',callback=None,cancel=None,timeout=900,inspect_stderr=None):
     """Use FFmpeg's machine-readable output, not file-size guesses. No pipe deadlock."""
     if not math.isfinite(duration) or duration<=0:raise ValueError('Invalid export duration')
     if cancel is not None and cancel.is_set():raise Cancelled('Export cancelled')
@@ -55,6 +55,8 @@ def run_ffmpeg(cmd,*,cwd=None,duration,phase='rendering',callback=None,cancel=No
                 # Don't expose arbitrary command lines, paths or URLs in UI diagnostics.
                 reason='encoder unavailable' if 'Unknown encoder' in detail else 'filter or encoding failure'
                 raise ValueError(f'FFmpeg {phase} failed (exit {code}; {reason})')
+            if inspect_stderr is not None:
+                err.seek(0);inspect_stderr(err)
             emit(callback,phase,percent=100,processed_seconds=duration,duration=duration,elapsed=round(time.monotonic()-start))
         finally:
             if proc.poll() is None:

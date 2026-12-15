@@ -1,6 +1,6 @@
-# StreamCut V8.1 — one-click verified HD export acceptance candidate
+# StreamCut V8.2 — compact review and verified export acceptance candidate
 
-V8.1 adds automatic defaults, one-click 1080p export, live stage progress, faster software V3 rendering and persistent explicit HD retrieval permission. See the current checkpoint for measured benchmark limitations.
+V8.2 adds state-aware export reuse, verified enclosing-source reuse for V3 cuts, faster HD preparation with real progress, compact review controls and explicit serial bulk export. V8.1 automatic defaults, verified 1080p output and persistent selected-HD authorization remain. See the current checkpoint for measured benchmark limitations.
 
 Read `StreamCut-editorial-specification.md` for the agreed requirements, 23 explicit positive examples and matched negatives. `StreamCut-v7.9-Halloween-benchmark.json` preserves the real pilot ratings. `StreamCut-development-checkpoint.md` explains new editing, rendering, review, feedback and validation. Discovery and initial/adaptive screening are unchanged. Fresh final editorial requests use V8; earlier receipts and saved proposals remain compatible. Test locally before production rollout.
 

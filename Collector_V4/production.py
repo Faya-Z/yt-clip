@@ -73,15 +73,17 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media,pr
     try:
         with tempfile.TemporaryDirectory(dir=root,prefix='.source-') as tmp:
             work=Path(tmp);file=work/'source.mp4';a,b=identity['start'],identity['end'];plan=dict(video_id=identity['video_id'],duration=identity['duration'],language='')
+            def preparation(row):
+                if progress is not None:progress(dict(row,received_bytes=budget.received,limit_bytes=max_mib*MIB))
             if local is not None:
-                preview.render(file,a,b,local=local,duration=identity['duration'],resolution=identity['resolution'])
+                preview.render(file,a,b,local=local,duration=identity['duration'],resolution=identity['resolution'],progress=preparation)
             else:
                 with provider(plan,budget,'hls',identity['resolution']) as tracks:
                     parts={}
                     for kind,track in tracks.items():
                         path=work/(kind+'.mp4');parts[kind]=(path,track.materialize(a,b,path))
                     if progress is not None:progress(dict(phase='preparing_source',received_bytes=budget.received,limit_bytes=max_mib*MIB))
-                    preview.render(file,a,b,tracks=parts,resolution=identity['resolution'])
+                    preview.render(file,a,b,tracks=parts,resolution=identity['resolution'],progress=preparation)
             info=validate_source(file,identity)
             result=dict(identity=identity,sha256=base.sha(file),media=info,network_bytes=budget.received,network_requests=budget.requests,transport='local' if local else 'hls')
             os.replace(file,target);base.save(record,result)

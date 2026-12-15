@@ -149,7 +149,7 @@ def render_position(choice):
     return choice['resolved_placement']
 
 
-def save(job,page,cid,data):
+def build_review(job,page,cid,data):
     folder,_,c=lookup(job,page,cid,verify=True)
     try:context=cached(folder,c,verify=True)
     except ValueError:raise
@@ -164,7 +164,12 @@ def save(job,page,cid,data):
     if choice['placement']=='auto':
         choice['resolved_placement']=resolve_position(folder,c,choice,context) if choice['status']!='rejected' else 'top'
     value=dict(schema=1,identity=identity(c),**choice)
-    cloud.atomic_json(review_path(folder,c),value)
+    return review_path(folder,c),value
+
+
+def save(job,page,cid,data):
+    path,value=build_review(job,page,cid,data)
+    cloud.atomic_json(path,value)
     return value
 
 

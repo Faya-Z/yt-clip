@@ -219,15 +219,42 @@ class Controller:
                 with runner.locked(job):
                     human.save(job,page,cid,data['review']|{'status':'approved'})
                     hd.approved(job,page,cid,1080,workflow.CAP)
+                    found=hd.available(job,page,cid,1080,verify=True)
+                    if found and human.batch.sha(found[0])==found[1]['sha256']:
+                        file=workflow.save_copy(job,page,cid,1080,*found)
+                        if data.get('consent') is True:workflow.set_authorized(self.root,True)
+                        self.lines.clear();self.run=dict(job_id=jid,kind='export',running=False,pause_requested=False,exit_code=0,started=int(time.time()),ended=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=1080,phase='complete',progress={'phase':'complete','percent':100},output=str(file.relative_to(job)),output_bytes=file.stat().st_size,reused=True)
+                        self.log('Existing verified export reused · no download or render.\n')
+                        return dict(self.run)
             except runner.Pause:raise UserError('Job is already running.') from None
             if data.get('consent') is True:workflow.set_authorized(self.root,True)
             return self.start_local_export(jid,page,cid,dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True))
+    def bulk_export(self,jid,data):
+        """Only explicitly selected, validated choices; serial export, no new AI or implicit approvals."""
+        job=self.path(jid);items=data.get('items') if isinstance(data,dict) else None
+        if not isinstance(items,list) or not 1<=len(items)<=20:raise UserError('Select 1–20 clips to export.')
+        with self.lock:
+            if self.auth_action or self.run and self.run['running']:raise UserError('Wait for the current operation.')
+            if not workflow.authorized(self.root) and data.get('consent') is not True:raise UserError('Authorize selected HD retrieval first.')
+            if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
+            pairs=[];prepared=[]
+            with runner.locked(job):
+                for item in items:
+                    if not isinstance(item,dict) or not isinstance(item.get('review'),dict):raise UserError('Invalid selected review.')
+                    page,cid=item.get('page'),item.get('clip_id')
+                    if not isinstance(page,str) or not PAGE.fullmatch(page) or not isinstance(cid,str) or not CLIP.fullmatch(cid+'.mp4') or (page,cid) in pairs:raise UserError('Invalid or duplicate selected clip.')
+                    pairs.append((page,cid));prepared.append(human.build_review(job,page,cid,item['review']|{'status':'approved'}))
+                # No writes until all choices validate. Each write is atomic; not a cross-file transaction.
+                for path,value in prepared:human.cloud.atomic_json(path,value)
+                for page,cid in pairs:hd.approved(job,page,cid,1080,workflow.CAP)
+            if data.get('consent') is True:workflow.set_authorized(self.root,True)
+            return self.start_local_export(jid,*pairs[0],dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True),batch=pairs)
     def cancel_export(self):
         with self.lock:
             if not self.run or not self.run['running'] or self.run.get('kind')!='export' or not self.run.get('clip_id'):raise UserError('No active reviewed export.')
             if self.run.get('phase') not in ('rendering','verifying'):raise UserError('Cancellation is available during rendering or verification; source retrieval must finish safely.')
             self.export_cancel.set();return {'cancel_requested':True}
-    def start_local_export(self,jid,page,cid,options=None):
+    def start_local_export(self,jid,page,cid,options=None,*,batch=None):
         job=self.path(jid)
         with self.lock:
             if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
@@ -243,6 +270,8 @@ class Controller:
                 if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Local-recording jobs require original HD media; no automatic remote substitution.')
                 hd.approved(job,page,cid,res,cap)
             self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=res,phase='starting',progress={})
+            pairs=batch or [(page,cid)]
+            if batch:self.run.update(bulk_total=len(pairs),bulk_index=0,bulk_results=[])
             self.export_cancel=threading.Event()
             self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
             # Exports do not accept pause, but server close uses this marker.
@@ -256,15 +285,35 @@ class Controller:
                 code=1
                 try:
                     with runner.locked(job):
-                        if res==360:human.render_local(job,page,cid,callback=report,cancel=self.export_cancel)
-                        else:hd.render(job,page,cid,res,cap,consent=True,callback=report,cancel=self.export_cancel)
-                        if options.get('auto_save') is True and res!=360:
-                            report(dict(phase='saving'))
-                            found=hd.available(job,page,cid,res,verify=True)
-                            if not found:raise ValueError('Verified export not found for automatic saving')
-                            file=workflow.save_copy(job,page,cid,res,*found)
-                            with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size)
-                    report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n');code=0
+                        for index,(pg,clip) in enumerate(pairs,1):
+                            if self.export_cancel.is_set():raise export_progress.Cancelled('Export cancelled')
+                            with self.lock:
+                                self.run.update(page=pg,clip_id=clip,phase='starting',progress={})
+                                self.run.pop('output',None);self.run.pop('output_bytes',None);self.run.pop('error',None)
+                                if batch:self.run['bulk_index']=index;self.log(f'Export {index}/{len(pairs)} · {pg}/{clip}\n')
+                            try:
+                                if res==360:human.render_local(job,pg,clip,callback=report,cancel=self.export_cancel)
+                                else:hd.render(job,pg,clip,res,cap,consent=True,callback=report,cancel=self.export_cancel)
+                                if options.get('auto_save') is True and res!=360:
+                                    report(dict(phase='saving'))
+                                    found=hd.available(job,pg,clip,res,verify=True)
+                                    if not found:raise ValueError('Verified export not found for automatic saving')
+                                    file=workflow.save_copy(job,pg,clip,res,*found)
+                                    with self.lock:self.run.update(output=str(file.relative_to(job)),output_bytes=file.stat().st_size)
+                                report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n')
+                                if batch:
+                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete',output=self.run.get('output'))]
+                            except export_progress.Cancelled:raise
+                            except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+                                if not batch:raise
+                                detail=re.sub(r'https?://[^\s]+','[URL omitted]',str(exc)[:250] if isinstance(exc,ValueError) else type(exc).__name__)
+                                with self.lock:
+                                    self.run['error']=detail;self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='failed',error=detail)]
+                                report(dict(phase='failed'));self.log('Selected clip export failed: '+detail+'\n')
+                    if batch:
+                        failed=sum(x['status']=='failed' for x in self.run['bulk_results'])
+                        self.log(f'Batch finished · {len(pairs)-failed}/{len(pairs)} exported.\n');code=1 if failed else 0
+                    else:code=0
                 except export_progress.Cancelled:
                     report(dict(phase='cancelled'));self.log('Export cancelled. Saved approval and reusable source retained.\n')
                 except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,runner.Pause) as exc:
@@ -455,6 +504,10 @@ def create_app(controller,host,token):
         except (ValueError,OSError,TypeError):raise UserError('Invalid export preference') from None
     @app.post('/api/export-cancel')
     def cancel_export():return controller.cancel_export()
+    @app.post('/api/jobs/{jid}/bulk-export')
+    def bulk_export(jid:str,data:dict):
+        try:return controller.bulk_export(jid,data)
+        except (ValueError,OSError,KeyError,TypeError,runner.Pause) as exc:raise UserError(str(exc)[:300] if isinstance(exc,ValueError) else 'Could not start selected exports.') from None
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/approve-export')
     def approve_export(jid:str,page:str,cid:str,data:dict):
         try:return controller.approve_export(jid,page,cid,data)

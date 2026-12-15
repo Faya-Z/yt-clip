@@ -29,6 +29,29 @@ def approved(job,page,cid,res,cap,*,verify=True):
     return root,ident,choice,saved
 
 
+def covering_source(root,ident):
+    """Only reuse a verified same-preview, same-resolution source covering the entire requested cut."""
+    matches=[]
+    for path in root.parent.glob('*/source.json'):
+        try:
+            candidate=r.inside(path.parent,root.parent)
+            if candidate!=path.parent or path.is_symlink() or (candidate/'source.mp4').is_symlink():continue
+            meta=r.read(path);old=meta['identity']
+            if {k:v for k,v in old.items() if k not in ('start','end')}!={k:v for k,v in ident.items() if k not in ('start','end')}:continue
+            if hashlib.sha256(json.dumps(old,sort_keys=True).encode()).hexdigest()[:24]!=candidate.name:continue
+            if not old['start']<=ident['start']<ident['end']<=old['end']:continue
+            matches.append((old['end']-old['start'],candidate,meta))
+        except (OSError,ValueError,KeyError,TypeError):continue
+    for _,candidate,meta in sorted(matches,key=lambda row:row[0]):
+        try:
+            source=candidate/'source.mp4'
+            if r.batch.sha(source)!=meta['sha256']:continue
+            p.validate_source(source,meta['identity'])
+            return source,meta
+        except (OSError,ValueError,KeyError,TypeError,p.SectionError):continue
+    return None
+
+
 def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False,callback=None,cancel=None):
     if consent is not True:raise ValueError('Explicit source retrieval permission required')
     root,ident,choice,saved=approved(job,page,cid,res,cap)
@@ -49,13 +72,15 @@ def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False,callback
             if data['phase']!='downloading' or now-last[0]>=1:
                 print('SC_PROGRESS '+json.dumps(data),flush=True);last[0]=now
         p.source_cache(root,ident,cap,progress=report);return None
-    if local is None and not (root/'source.json').exists():
+    cached_exact=(root/'source.json').exists()
+    reused=covering_source(root,ident) if choice.get('style')=='v3' and not cached_exact else None
+    if local is None and not reused and not (root/'source.json').exists():
         progress.emit(callback,'preparing_download',limit_bytes=cap*1048576)
         py=p.collect.bootstrap()
         # Worker prints only structured byte counts; avoid forwarding provider URLs.
         # Retrieval stays bounded and transactional; cancellation applies after it.
         import queue,threading
-        q=queue.Queue();started=time.monotonic();last=started;received=0;last_heartbeat=started;phase='preparing_download'
+        q=queue.Queue();started=time.monotonic();last=started;received=0;last_heartbeat=started;phase='preparing_download';last_row={};phase_started=started
         with tempfile.TemporaryFile() as errors:
             proc=subprocess.Popen([str(py),'-u',str(Path(__file__).resolve()),str(job),page,cid,str(res),str(cap),'--worker'],stdout=subprocess.PIPE,stderr=errors,text=True,encoding='utf8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             def read():
@@ -70,13 +95,16 @@ def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False,callback
                     except queue.Empty:
                         now=time.monotonic()
                         if callback and now-last_heartbeat>=3:
-                            callback(dict(phase=phase,received_bytes=received,limit_bytes=cap*1048576,elapsed=round(now-started),seconds_without_progress=round(now-last)))
+                            callback(dict(last_row,phase=phase,received_bytes=received,limit_bytes=cap*1048576,elapsed=round(now-phase_started),eta=None,seconds_without_progress=round(now-last)))
                             last_heartbeat=now
                         continue
                     if line is None:break
                     if line.startswith('SC_PROGRESS '):
-                        row=json.loads(line[12:]);phase=row['phase'];now=time.monotonic();n=row.get('received_bytes',received);last_heartbeat=now
-                        row.update(elapsed=round(now-started),bytes_per_second=round((n-received)/max(.1,now-last)));last=now;received=n
+                        row=json.loads(line[12:]);now=time.monotonic();n=row.get('received_bytes',received);last_heartbeat=now
+                        if phase!=row['phase']:phase_started=now
+                        phase=row['phase']
+                        if phase=='downloading':row.update(elapsed=round(now-started),bytes_per_second=round((n-received)/max(.1,now-last)))
+                        last=now;received=n;last_row=row
                         if callback:callback(row)
                 if proc.wait(timeout=15):
                     try:reason=r.read(root/'attempt.json').get('error','source retrieval failed')
@@ -86,14 +114,15 @@ def render(job,page,cid,res,cap,*,consent=False,local=None,worker=False,callback
                 if proc.poll() is None:proc.kill();proc.wait()
                 t.join(timeout=2);proc.stdout.close()
     if cancel is not None and cancel.is_set():raise progress.Cancelled('Export cancelled; saved approval retained.')
-    source,meta=p.source_cache(root,ident,cap,local=local)
-    progress.emit(callback,'source_ready',received_bytes=meta.get('network_bytes',0),limit_bytes=cap*1048576)
+    source,meta=reused or p.source_cache(root,ident,cap,local=local,progress=callback)
+    root.mkdir(parents=True,exist_ok=True)
+    progress.emit(callback,'source_ready',received_bytes=0 if reused or cached_exact else meta.get('network_bytes',0),limit_bytes=cap*1048576,source_reused=bool(reused or cached_exact))
     text=choice['caption'] if choice['overlay'] else ''
     if choice.get('style')=='v3':
         name=v3.variant(choice,subtitle_data);dest=root/name
         with tempfile.TemporaryDirectory(dir=root,prefix='.v3-') as d:
             work=Path(d);stage=work/'result';stage.mkdir();file=stage/'video.mp4'
-            design=v3.render(source,file,work,choice,subtitle_data,meta['media'],choice['start_ms'],res,callback=callback,cancel=cancel)
+            design=v3.render(source,file,work,choice,subtitle_data,meta['media'],round(meta['identity']['start']*1000),res,callback=callback,cancel=cancel)
             media=r.batch.probe(file)
             if abs(media['duration']-design['duration'])>.25 or not media['audio'] or (media['width'],media['height'])!=(res,round(res*16/9)):raise ValueError('V3 HD export media mismatch')
             progress.verify(file,design['duration'],callback=callback,cancel=cancel)

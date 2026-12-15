@@ -4,6 +4,8 @@ import json
 import math
 import re
 import subprocess
+import os
+import sys
 from pathlib import Path
 
 from sections import SectionError, MIB
@@ -40,14 +42,15 @@ def validate_proxy(path, seconds, resolution=360):
     return dict(duration=round(float(meta['duration']), 5), audio='audio' in tracks,width=w,height=h)
 
 
-def render(target, a, b, *, local=None, tracks=None, duration=None, resolution=360):
+def render(target, a, b, *, local=None, tracks=None, duration=None, resolution=360, progress=None):
     if resolution not in (360,720,1080):raise SectionError("invalid_resolution")
     long_side=round(resolution*16/9)
     scale=f"scale=w='min(if(gte(iw,ih),{long_side},{resolution}),iw)':h='min(if(gte(iw,ih),{resolution},{long_side}),ih)':force_original_aspect_ratio=decrease:"
     if not 0 <= a < b or b-a > 160:
         raise SectionError('invalid_interval')
+    n=2 if resolution==360 else max(2,min(8,(os.cpu_count() or 4)-1))
     args = ['ffmpeg', '-hide_banner', '-nostdin', '-nostats', '-y', '-xerror',
-            '-copyts', '-filter_complex_threads', '2']
+            '-copyts', '-filter_complex_threads', str(min(n,4))]
     shifts = {}
     if local is not None:
         meta, streams = probe(local)
@@ -55,7 +58,7 @@ def render(target, a, b, *, local=None, tracks=None, duration=None, resolution=3
         if not math.isfinite(length) or abs(length-duration) > 2.5 or 'video' not in streams:
             raise SectionError('recording_mismatch')
         args += ['-start_at_zero','-ss',str(max(0,a-2)), '-protocol_whitelist','file',
-                 '-threads','2','-i',str(Path(local).resolve())]
+                 '-threads',str(n),'-i',str(Path(local).resolve())]
         shifts['video'] = (0, 0.0)
         if 'audio' in streams:
             shifts['audio'] = (0, 0.0)
@@ -71,7 +74,7 @@ def render(target, a, b, *, local=None, tracks=None, duration=None, resolution=3
                 raise SectionError('index_pts_mismatch')
             part.update(first_pts=first_pts, pts_offset=round(offset,6))
             shifts[typ] = (i, offset)
-            args += ['-protocol_whitelist','file','-threads','2','-i',str(path.resolve())]
+            args += ['-protocol_whitelist','file','-threads',str(n),'-i',str(path.resolve())]
     filters = []
     for typ, (idx, delta) in shifts.items():
         t = a+delta
@@ -82,16 +85,27 @@ def render(target, a, b, *, local=None, tracks=None, duration=None, resolution=3
         else:
             filters.append(f'[{idx}:a:0]atrim={trim},asetpts=PTS-({t:.6f})/TB,'
                            'ashowinfo,aresample=44100:async=1:first_pts=0[a]')
-    args += ['-filter_complex',';'.join(filters),'-map','[v]','-c:v','libx264','-preset','veryfast',
-             '-threads','2','-crf','23' if resolution==360 else '16','-maxrate','850k' if resolution==360 else '16M','-bufsize','1250k' if resolution==360 else '24M','-pix_fmt','yuv420p']
+    args += ['-filter_complex',';'.join(filters),'-map','[v]','-c:v','libx264','-preset','veryfast' if resolution==360 else 'superfast',
+             '-threads',str(n),'-crf','23' if resolution==360 else '16','-maxrate','850k' if resolution==360 else '16M','-bufsize','1250k' if resolution==360 else '24M','-pix_fmt','yuv420p']
     if 'audio' in shifts:
         args += ['-map','[a]','-c:a','aac','-b:a','80k' if resolution==360 else '192k','-ac','2']
     args += ['-t',f'{b-a:.6f}','-map_metadata','-1','-map_chapters','-1','-movflags','+faststart',
              '-fs',str((24 if resolution==360 else 256)*MIB-65536),'-f','mp4',str(target)]
-    proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240 if resolution==360 else 600)
-    if proc.returncode:
-        raise SectionError('decode_failed')
-    logs = proc.stderr.decode('utf-8', 'replace')
+    if resolution==360:
+        proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240)
+        if proc.returncode:raise SectionError('decode_failed')
+        logs = proc.stderr.decode('utf-8', 'replace')
+    else:
+        # Use actual output timestamps, while retaining original first-sample evidence.
+        sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+        import export_progress_v81 as ep
+        first=[]
+        def inspect(stream):
+            for raw in stream:
+                if b'pts_time:' in raw and re.search(rb'\bn:\s*0\s+pts:',raw):first.append(raw.decode('utf-8','replace'))
+        try:ep.run_ffmpeg(args,duration=b-a,phase='preparing_source',callback=progress,timeout=600,inspect_stderr=inspect)
+        except ValueError as exc:raise SectionError('decode_failed') from exc
+        logs=''.join(first)
     starts = {}
     for typ in shifts:
         f = 'showinfo' if typ == 'video' else 'ashowinfo'
