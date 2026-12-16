@@ -36,3 +36,12 @@ User requested cross-job review and removal of old empty replay jobs. Default al
 
 # V9.0 RC3
 User requested automatic deletion of genuinely empty completed jobs and every clip visible for review. Removed status filter and manual cleanup button; all remaining clips visible by default across jobs, per-replay filter retained for bulk exports. Automatic idle sweep on first authenticated state refresh, after rejection/run completion, and every 30s while idle; no model calls. Preserves confirmed export files and unfinished/recoverable work, verifies explicit rejection records, archives feedback, reports actual removals in Activity. 30 targeted unit tests and two mocked Chromium browser suites passed. Native Windows and live RC caption quality pending. External/import ZIP copies and protected jobs not auto-deleted.
+
+# V9.0 RC4
+Legacy completed zero-preview jobs with completed discovery no longer require an adaptive-complete flag or empty preview manifest; optional deferred leads are intentionally discarded. Protect paused jobs, surviving manifests, orphan preview media and exports. Actual iqaqNA77Vj0 directory not supplied; tested synthetic legacy fixtures. No editorial changes.
+
+# V9.0 RC5
+Responsive all-replay review: progressive four-job groups on scope change, no duplicate polling refresh during in-flight load, stable DOM reconciliation, viewport-limited primary-video metadata, deferred hidden V3 player source. Summary polling skips export scans and caches request-journal parsing by path and stat metadata (bounded LRU). No changes to cleanup eligibility, editor, export verification, or caption policy. One-time public-source release branch setup validates committed history, refuses unexpected files or divergent existing branch, leaves production intact; startup updater accepts the dedicated streamcut-release branch and strictly allowlisted documentation. Local Git simulation and browser/unit tests passed; native Windows and live GitHub bootstrap remain pending.
+
+## RC5.1 maintenance
+Review failure isolation, cached successful replay records during transient failures, current status labels, complete card metadata invalidation, lighter polling. No changes to AI, clipping, export, or automatic deletion policy.

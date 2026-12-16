@@ -17,8 +17,15 @@ def inspect(job):
         if not JOB.fullmatch(job.name) or not job.is_dir() or linked(job):return None
         status=json.loads((job/'status.json').read_text('utf-8-sig'))
         if status.get('status') not in ('no_media_candidates','previews_ready','previews_ready_with_deferred_leads'):return None
-        if status.get('status')=='previews_ready_with_deferred_leads' and status.get('adaptive_complete') is not True:return None
-        if any(status.get(k,0) for k in ('adaptive_pending','adaptive_unassessed','adaptive_over_budget')):return None
+        # A terminal legacy run may have optional deferred leads, no adaptive flag,
+        # and no preview manifest at all. A completed discovery with zero proposals
+        # is eligible: the user does not want to retain optional future work.
+        discovery=status.get('discovery')
+        complete_discovery=isinstance(discovery,dict) and discovery.get('review_complete') is True
+        empty_terminal=type(status.get('previews')) is int and status['previews']==0 and complete_discovery
+        if not empty_terminal:
+            if status.get('status')=='previews_ready_with_deferred_leads' and status.get('adaptive_complete') is not True:return None
+            if any(status.get(k,0) for k in ('adaptive_pending','adaptive_unassessed','adaptive_over_budget')):return None
         # Avoid walking large active libraries every idle sweep when a surviving proposal is known.
         for mf in job.glob('page_*/previews/manifest.json'):
             if linked(mf) or linked(mf.parent) or linked(mf.parent.parent):return None
@@ -39,6 +46,10 @@ def inspect(job):
                 # Protect delivered or undelivered outputs, even with missing metadata.
                 if any(x.lower() in ('exports','human_exports','review_hd','production') for x in parts):return None
                 if name.lower() in ('export.json','video.mp4') and 'previews' not in parts:return None
+                # No manifest must not mean no surviving preview. Protect orphaned
+                # media and unfamiliar historical preview layouts.
+                if empty_terminal and 'previews' in parts and p.suffix.lower() in ('.mp4','.webm','.mov','.mkv'):return None
+                if 'previews' in parts and not (len(parts)>=3 and re.fullmatch(r'page_[0-9]{3,4}',parts[0]) and parts[1]=='previews' and (job/parts[0]/'previews'/'manifest.json').is_file()):return None
                 if len(parts)==3 and re.fullmatch(r'page_[0-9]{3,4}',parts[0]) and parts[1:] == ('previews','manifest.json'):
                     manifests+=1;m=json.loads(p.read_text('utf-8-sig'))
                     if m.get('video_id')!=job.name[:11] or not isinstance(m.get('clips'),list):return None
@@ -47,7 +58,7 @@ def inspect(job):
                         if not rejection.rejected(root.parent,c):return None
                         rejects.append({'page':parts[0],'clip_id':c['clip_id'],'title':c.get('title'),'captions':c.get('captions',[]),'start':c.get('start'),'end':c.get('end')})
         if type(status.get('previews')) is not int or status['previews']<0 or status['previews']!=count:return None
-        if not manifests and status['status']!='no_media_candidates':return None
+        if not manifests and status['status']!='no_media_candidates' and not empty_terminal:return None
         return {'id':job.name,'bytes':size,'rejected':rejects,'feedback':feedback.bundle(job)}
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return None
 

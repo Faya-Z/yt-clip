@@ -7,7 +7,7 @@ def rejected(folder,c):
         p=review.review_path(folder,c)
         if p.is_symlink() or not p.is_file():return False
         d=review.read(p)
-        return d.get('schema')==1 and d.get('identity')==review.identity(c) and d.get('status')=='rejected'
+        return isinstance(d,dict) and d.get('schema')==1 and d.get('identity')==review.identity(c) and d.get('status')=='rejected'
     except (OSError,ValueError,KeyError,TypeError):return False
 
 def remove(job,page,cid):

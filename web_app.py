@@ -2,7 +2,7 @@
 The browser never receives OAuth tokens. No network-facing server or paid fallback.
 """
 from __future__ import annotations
-import argparse, collections, contextlib, hashlib, hmac, json, os, re, secrets, socket, subprocess, sys, tempfile, threading, time, webbrowser, zipfile
+import argparse, collections, contextlib, functools, hashlib, hmac, json, os, re, secrets, socket, subprocess, sys, tempfile, threading, time, webbrowser, zipfile
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -38,11 +38,17 @@ STAGES={f'Stage: {name}':name for name in ('Collecting evidence','Preparing save
 
 class UserError(ValueError):pass
 
-def journal_usage(job):
+@functools.lru_cache(maxsize=4096)
+def _journal_row(path,size,modified,changed):
+    return small_json(path,{}) or {}
+
+def journal_usage(job,request_files=None):
     totals=dict(input_tokens=0,output_tokens=0,total_tokens=0);count=0
-    for path in (job/'requests').glob('*.json'):
+    for path in ((job/'requests').glob('*.json') if request_files is None else request_files):
         if not re.fullmatch(r'[0-9]{6}\.json',path.name):continue
-        row=small_json(path,{}) or {}
+        try:
+            st=path.stat();row=_journal_row(path,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        except OSError:continue
         if not isinstance(row,dict):continue
         usage=row.get('usage',{})
         if not isinstance(usage,dict) or not usage:continue
@@ -56,6 +62,18 @@ def small_json(path,default=None):
         if not path.is_file() or path.stat().st_size>2*1024**2:return default
         return json.loads(path.read_text('utf-8-sig'))
     except (OSError,ValueError):return default
+
+@functools.lru_cache(maxsize=128)
+def _polled_json(path,size,modified,changed,inode):
+    return small_json(path)
+
+def polled_json(path,default):
+    try:
+        st=path.stat()
+        if st.st_size>128*1024:return small_json(path,default)
+        row=_polled_json(path,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_ino)
+        return row if row is not None else default
+    except OSError:return default
 
 def open_browser(url):
     if os.name=='nt':
@@ -476,24 +494,28 @@ class Controller:
     def saved(self,jid,*,details=True):
         p=self.path(jid)
         if not p.is_dir():raise UserError('Saved job not found.')
-        summary=small_json(p/'status.json',{}) or {};settings=small_json(p/'settings.json',{}) or {}
-        index=small_json(p/'discovery/review/queue_index.json',[]) or []
+        read=small_json if details else polled_json
+        summary=read(p/'status.json',{}) or {};settings=read(p/'settings.json',{}) or {}
+        index=read(p/'discovery/review/queue_index.json',[]) or []
+        if not isinstance(summary,dict) or not isinstance(settings,dict):raise UserError('Saved job metadata is invalid.')
         # These counts describe saved files, not validated new model decisions; final status is from runner.
         responses=sum(1 for f in (p/'discovery/responses').glob('*.json') if f.is_file())
-        attempts=sum(1 for f in (p/'requests').glob('*.json') if f.is_file())
+        request_files=[f for f in (p/'requests').glob('*.json') if f.is_file()]
+        attempts=len(request_files)
         manifests=[]
         for mf in sorted(p.glob('page_*/previews/manifest.json')):
             pg=mf.parent.parent.name
             if not PAGE.fullmatch(pg) or not mf.resolve().is_relative_to(p):continue
-            m=small_json(mf,{}) or {}
-            if m.get('video_id')!=jid[:11]:continue
+            m=read(mf,{}) or {}
+            if not isinstance(m,dict) or m.get('video_id')!=jid[:11] or not isinstance(m.get('clips',[]),list):continue
             for c in m.get('clips',[]):
+                if not isinstance(c,dict):continue
                 if rejection.rejected(mf.parent.parent,c):continue
                 filename=c.get('file','')
                 if not isinstance(filename,str) or not CLIP.fullmatch(filename):continue
                 file=(mf.parent/filename).resolve()
                 if not file.is_relative_to(p) or not file.is_file():continue
-                row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename),framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
+                row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename) if details else [],framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
                 if details and human.SHA.fullmatch(c.get('sha256','')):
                     row.update(human.state(mf.parent.parent,c));
                     try:row['regenerated_captions']=regen.load(mf.parent.parent,c)
@@ -511,7 +533,9 @@ class Controller:
         try:
             queue=bulk_recovery.load(p);unfinished=sum(x['status']!='complete' for x in queue['items']) if queue else 0
         except (ValueError,OSError,KeyError,TypeError):unfinished=0
-        return dict(auto_config=(p/runner.autoconfig.NAME).is_file(),unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+        result=dict(auto_config=(p/runner.autoconfig.NAME).is_file(),unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+        if not details:result['usage']=journal_usage(p,request_files) if (p/'requests').is_dir() else summary.get('requests',{})
+        return result
     def empty_jobs(self):
         with self.lock:
             if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():raise UserError('Wait until StreamCut is idle.')
@@ -579,7 +603,7 @@ class Controller:
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
                 d=self.saved(p.name,details=False)
-                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings','auto_config')}|{'usage':journal_usage(p) if (p/'requests').is_dir() else d['summary'].get('requests',{}),'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
+                jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings','auto_config')}|{'usage':d['usage'],'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
         return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None,hd_authorized=workflow.authorized(self.root))

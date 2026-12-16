@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent
 REMOTE = 'https://github.com/Faya-Z/yt-clip.git'
 BRANCH = 'streamcut-web'
+RELEASE_BRANCH = 'streamcut-release'
 REF = 'refs/heads/' + BRANCH
 TRACK = 'refs/remotes/origin/' + BRANCH
 
@@ -52,7 +53,7 @@ def source_path(s):
     p=PurePosixPath(s)
     if p.is_absolute() or '\\' in s or any(x in ('.','..') or ':' in x for x in p.parts):return False
     if len(p.parts)==1:
-        return s in ('.gitignore','.gitattributes','README.md','requirements-web.txt') or p.suffix in ('.py','.bat')
+        return s in ('.gitignore','.gitattributes','README.md','requirements-web.txt','StreamCut-editorial-specification.md','StreamCut-development-checkpoint.md','StreamCut-v7.9-Halloween-benchmark.json') or p.suffix in ('.py','.bat')
     return len(p.parts)==2 and p.parts[0] in ('Collector_V4','StreamCut','web') and p.suffix in ('.py','.in','.html','.js','.css')
 
 def validate_tree(root,ref):
@@ -105,15 +106,19 @@ def update(root=ROOT, remote=REMOTE,*,repair=False):
         print('Git updates not set up; starting installed version. Run Setup_Git_Updates.bat once.')
         return 0
     with idle(root):
-        if Path(out(root,'rev-parse','--show-toplevel')).resolve()!=root or out(root,'branch','--show-current')!=BRANCH or out(root,'remote','get-url','origin')!=remote:
+        branch=out(root,'branch','--show-current')
+        origin=out(root,'remote','get-url','origin')
+        remote_ok=origin==remote or (remote==REMOTE and origin.lower().removesuffix('.git')==remote.lower().removesuffix('.git'))
+        if Path(out(root,'rev-parse','--show-toplevel')).resolve()!=root or branch not in (BRANCH,RELEASE_BRANCH) or not remote_ok:
             print('Update skipped: unexpected repository, branch or remote. Starting installed version.')
             return 0
         old=out(root,'rev-parse','HEAD')
-        try: git(root,'fetch','--no-tags','origin',REF+':'+TRACK)
+        ref='refs/heads/'+branch;track='refs/remotes/origin/'+branch
+        try: git(root,'fetch','--no-tags','origin',ref+':'+track)
         except UpdateError:
             print('Update check unavailable (offline, GitHub unavailable, or branch not published). Starting installed version.')
             return 0
-        target=out(root,'rev-parse',TRACK)
+        target=out(root,'rev-parse',track)
         if old==target:
             print('StreamCut is up to date ('+old[:10]+').');return 0
         if git(root,'merge-base','--is-ancestor',old,target,check=False).returncode:
@@ -128,7 +133,7 @@ def update(root=ROOT, remote=REMOTE,*,repair=False):
         except UpdateError as exc:
             print(str(exc));return 0
         backup=backup_changes(root,old,target,repair=repair)
-        try:git(root,'merge','--ff-only','--no-edit','--no-overwrite-ignore',TRACK)
+        try:git(root,'merge','--ff-only','--no-edit','--no-overwrite-ignore',track)
         except UpdateError:
             if out(root,'rev-parse','HEAD')==old and not out(root,'status','--porcelain','--untracked-files=no'):
                 print('Update could not be applied. Starting installed version.'+(' Local source edits are backed up in Git.' if backup else ''));return 0
