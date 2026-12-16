@@ -2,7 +2,7 @@
 No inference, no full replay download, no publishing, no automatic retry/fallback.
 """
 from __future__ import annotations
-import argparse, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import framing_v65 as framing
 import subtitles_v66 as subtitles
@@ -67,7 +67,7 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media,pr
     # Persist even on failure; no hidden retry. Do not expose signed URLs in diagnostics.
     if marker.exists():raise SectionError('previous_hd_attempt_incomplete')
     if shutil.disk_usage(root).free<3*MAX_FILE:raise SectionError('insufficient_disk_space')
-    budget=sections.Budget(max_mib*MIB)
+    started=time.monotonic();budget=sections.Budget(max_mib*MIB)
     if progress is not None:budget.on_count=lambda n:progress(dict(phase='downloading',received_bytes=n,limit_bytes=max_mib*MIB))
     with marker.open('x',encoding='utf-8') as f:json.dump({'status':'submitted','identity':identity},f)
     try:
@@ -85,7 +85,7 @@ def source_cache(root,identity,max_mib,*,local=None,provider=media.open_media,pr
                     if progress is not None:progress(dict(phase='preparing_source',received_bytes=budget.received,limit_bytes=max_mib*MIB))
                     preview.render(file,a,b,tracks=parts,resolution=identity['resolution'],progress=preparation)
             info=validate_source(file,identity)
-            result=dict(identity=identity,sha256=base.sha(file),media=info,network_bytes=budget.received,network_requests=budget.requests,transport='local' if local else 'hls')
+            result=dict(identity=identity,sha256=base.sha(file),media=info,network_bytes=budget.received,network_requests=budget.requests,transport='local' if local else 'hls',playlists_reused=bool(budget.diagnostics.get('playlists_reused')),source_seconds=round(time.monotonic()-started,2))
             os.replace(file,target);base.save(record,result)
         base.save(marker,dict(status='complete',network_bytes=budget.received,network_requests=budget.requests,diagnostics=budget.diagnostics));return target,result
     except BaseException as exc:

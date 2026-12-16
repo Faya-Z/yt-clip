@@ -91,7 +91,7 @@ class Controller:
     def __init__(self,root=ROOT,account=None):
         self.root=Path(root).resolve();self.jobs=self.root/'Jobs';self.imports=self.root/'Web_Imports'
         self.lock=threading.RLock();self.run=None;self.lines=collections.deque(maxlen=300);self.serial=0;self.worker=None;self.upload_lock=threading.Lock();self.shutdown=None
-        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set();self.last_empty_cleanup=None;self.post_trends=tiktok_post.Trends(self.root)
+        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set();self.last_empty_cleanup=None;self.post_trends=tiktok_post.Trends(self.root);self.closing=False
     def account_status(self):
         with self.lock:
             status=self.account.status()
@@ -242,6 +242,7 @@ class Controller:
         with self.lock:
             if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
             if not job.is_dir():raise UserError('Saved job not found.')
+            if self.queued_for(jid,page,cid):raise UserError('This clip has a queued export.')
             try:
                 with runner.locked(job):
                     if action=='context':return human.prepare(job,page,cid)
@@ -259,6 +260,7 @@ class Controller:
             if self.auth_action or (self.run and self.run['running']):raise UserError('Wait for the current operation to finish.')
             job=self.path(jid)
             if not job.is_dir() or cleanup.linked(job) or cleanup.linked(self.jobs):raise UserError('Saved job not found or linked.')
+            if self.queued_for(jid,page,cid):raise UserError('This clip has a queued export.')
             try:
                 with runner.locked(job):
                     destinations=[]
@@ -305,16 +307,88 @@ class Controller:
                 self.run.update(running=False,ended=int(time.time()),exit_code=code,phase='complete' if code==0 else 'failed')
                 self.log('Caption request finished.\n' if code==0 else 'Caption request stopped; original alternatives retained.\n');self.regeneration_done.set()
 
-    def approve_export(self,jid,page,cid,data):
+    def queued_exports(self):
+        path=self.root/'Web_Runtime'/'approved_export_queue.json'
+        if not path.exists():return []
+        if path.is_symlink() or path.stat().st_size>1048576:raise UserError('Invalid export queue file.')
+        rows=human.read(path)
+        if not isinstance(rows,list) or len(rows)>100:raise UserError('Invalid export queue file.')
+        for row in rows:
+            if not isinstance(row,dict) or not JOB_ID.fullmatch(str(row.get('job_id',''))) or not PAGE.fullmatch(str(row.get('page',''))) or not CLIP.fullmatch(str(row.get('clip_id',''))+'.mp4') or not isinstance(row.get('review'),dict) or row.get('status') not in ('queued','paused','starting','failed'):
+                raise UserError('Invalid export queue entry.')
+        return rows
+    def save_export_queue(self,rows):
+        path=self.root/'Web_Runtime'/'approved_export_queue.json'
+        path.parent.mkdir(parents=True,exist_ok=True)
+        human.cloud.atomic_json(path,rows)
+    def queue_snapshot(self):
+        return [{k:v for k,v in row.items() if k!='review'} for row in self.queued_exports()]
+    def queued_for(self,jid,page,cid):
+        return any((r['job_id'],r['page'],r['clip_id'])==(jid,page,cid) and r['status'] in ('queued','paused') for r in self.queued_exports())
+    def manage_export_queue(self,data):
+        with self.lock:
+            rows=self.queued_exports()
+            if data.get('action')=='resume':
+                if self.run and self.run['running']:raise UserError('Wait for the current export.')
+                if not workflow.authorized(self.root):raise UserError('Authorize selected HD retrieval first.')
+                for row in rows:
+                    if row['status']=='paused':row['status']='queued'
+                self.save_export_queue(rows);self.drain_export_queue()
+            elif data.get('action')=='remove':
+                key=(data.get('job_id'),data.get('page'),data.get('clip_id'))
+                rows=[r for r in rows if (r['job_id'],r['page'],r['clip_id'])!=key or r['status']=='starting']
+                self.save_export_queue(rows)
+            else:raise UserError('Invalid export queue action.')
+            return self.queue_snapshot()
+    def drain_export_queue(self):
+        with self.lock:
+            if self.closing or self.auth_action or self.run and self.run['running'] or not workflow.authorized(self.root):return
+            rows=self.queued_exports()
+            # A crash during dispatch must not silently submit another retrieval.
+            for row in rows:
+                if row['status']=='starting':row.update(status='failed',error='Interrupted before export started; approve again to retry.')
+            item=next((r for r in rows if r['status']=='queued'),None)
+            if not item:
+                if rows:self.save_export_queue(rows)
+                return
+            item['status']='starting';self.save_export_queue(rows)
+            try:
+                self.approve_export(item['job_id'],item['page'],item['clip_id'],{'review':item['review'],'consent':False},dispatch=True)
+            except (UserError,ValueError,OSError,KeyError,TypeError,runner.Pause) as exc:
+                item.update(status='failed',error='Queued approval could not start; approve again to retry.');self.log('Queued approval could not start. No automatic retry.\n')
+            else:rows.remove(item)
+            self.save_export_queue(rows)
+    def approve_export(self,jid,page,cid,data,*,dispatch=False):
         job=self.path(jid)
         if not isinstance(data,dict) or not isinstance(data.get('review'),dict):raise UserError('Invalid approval')
         with self.lock:
-            if self.run and self.run['running'] or self.auth_action:raise UserError('Wait for the current operation.')
+            active=self.run if self.run and self.run['running'] else None
+            if self.auth_action or active and active.get('kind')!='export':raise UserError('Wait for the current operation.')
             if not workflow.authorized(self.root) and data.get('consent') is not True:raise UserError('Authorize selected HD retrieval first.')
-            if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
+            if self.saved(jid,details=False)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
+            if not dispatch:
+                rows=self.queued_exports();key=(jid,page,cid)
+                if any((r['job_id'],r['page'],r['clip_id'])==key and r['status'] in ('queued','paused') for r in rows):raise UserError('This clip is already queued.')
+                if active:
+                    if active.get('job_id')==jid and (active.get('bulk_total') or (active.get('page'),active.get('clip_id'))==(page,cid)):
+                        raise UserError('This clip or bulk job is already exporting.')
+                    # Validate without writing to the job currently locked by the exporter.
+                    _,validated=human.build_review(job,page,cid,data['review']|{'status':'approved'})
+                    rows=[r for r in rows if (r['job_id'],r['page'],r['clip_id'])!=key]
+                    if len(rows)>=100:raise UserError('Export queue full; finish existing exports first.')
+                    rows.append(dict(job_id=jid,page=page,clip_id=cid,review=validated,status='queued'))
+                    if data.get('consent') is True:workflow.set_authorized(self.root,True)
+                    self.save_export_queue(rows);self.log('Approved clip added to export queue.\n')
+                    return {'queued':True,'export_queue':self.queue_snapshot()}
+                if any((r['job_id'],r['page'],r['clip_id'])==key for r in rows):
+                    self.save_export_queue([r for r in rows if (r['job_id'],r['page'],r['clip_id'])!=key])
             try:
                 with runner.locked(job):
-                    human.save(job,page,cid,data['review']|{'status':'approved'})
+                    if dispatch:
+                        path,validated=human.build_review(job,page,cid,data['review']|{'status':'approved'})
+                        if validated!=data['review']:raise UserError('Queued clip evidence or approval changed; approve again.')
+                        human.cloud.atomic_json(path,validated)
+                    else:human.save(job,page,cid,data['review']|{'status':'approved'})
                     hd.approved(job,page,cid,1080,workflow.CAP)
                     found=hd.available(job,page,cid,1080,verify=True)
                     if found and human.batch.sha(found[0])==found[1]['sha256']:
@@ -424,7 +498,7 @@ class Controller:
                 with self.lock:
                     old=self.run.get('progress',{});self.run.update(phase=row['phase'],progress=row)
                     if old.get('phase')!=row['phase'] or row.get('percent',0)//10!=old.get('percent',0)//10 or row.get('received_bytes',0)//(8*1048576)!=old.get('received_bytes',0)//(8*1048576):
-                        self.log(row['phase'].replace('_',' ').capitalize()+(' · '+str(row['percent'])+'%' if 'percent' in row else '')+(' · '+str(round(row['received_bytes']/1048576,1))+' MiB received' if 'received_bytes' in row else '')+'\n')
+                        self.log(row['phase'].replace('_',' ').capitalize()+(' · replay playlists reused' if row.get('playlists_reused') else '')+(' · '+str(row['source_seconds'])+'s source preparation' if row.get('source_seconds') is not None else '')+(' · '+str(row['percent'])+'%' if 'percent' in row else '')+(' · '+str(round(row['received_bytes']/1048576,1))+' MiB received' if 'received_bytes' in row else '')+'\n')
             def work():
                 code=1
                 try:
@@ -475,6 +549,13 @@ class Controller:
                 finally:
                     with self.lock:
                         self.run.update(running=False,exit_code=code,ended=int(time.time()));temp.cleanup()
+                        if code!=0:
+                            rows=self.queued_exports()
+                            for item in rows:
+                                if item['status']=='queued':item['status']='paused'
+                            if rows:self.save_export_queue(rows)
+                    # Release the job lock before starting the next approved clip.
+                    self.drain_export_queue()
             self.worker=threading.Thread(target=work,name='streamcut-local-export',daemon=False);self.worker.start();return dict(self.run)
     def exports(self,job,page,filename):
         out=[];root=job/page/'production'/filename[:-4]
@@ -510,9 +591,11 @@ class Controller:
     def close(self):
         # A closed browser tab does not stop the backend. On server exit, request a safe pause.
         with self.lock:
+            self.closing=True
             if self.run and self.run['running'] and self.run.get('kind')!='caption':self.pause_path.touch()
             worker=self.worker
         if worker and worker.is_alive():worker.join()
+        hd.close_retrieval_worker()
         self.regeneration_done.wait()
         if self.auth_thread and self.auth_thread.is_alive():self.auth_thread.join()
     def saved(self,jid,*,details=True):
@@ -568,7 +651,9 @@ class Controller:
             if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():raise UserError('Wait until StreamCut is idle.')
             if self.jobs.exists() and (self.jobs.is_symlink() or cleanup.linked(self.jobs)):raise UserError('Unexpected linked jobs folder.')
             rows=[]
+            queued={r['job_id'] for r in self.queued_exports() if r['status'] in ('queued','paused')}
             for job in self.jobs.glob('*'):
+                if job.name in queued:continue
                 plan=cleanup.inspect(job)
                 if plan:rows.append({'id':plan['id'],'bytes':plan['bytes']})
             return {'jobs':rows,'bytes':sum(x['bytes'] for x in rows)}
@@ -580,6 +665,7 @@ class Controller:
             if self.jobs.exists() and cleanup.linked(self.jobs):raise UserError('Unexpected linked jobs folder.')
             removed=[];skipped=[];isolated=[];freed=0
             for jid in ids:
+                if any(r['job_id']==jid and r['status'] in ('queued','paused') for r in self.queued_exports()):skipped.append(jid);continue
                 job=self.jobs/jid
                 try:
                     if not job.is_dir() or cleanup.linked(job):skipped.append(jid);continue
@@ -628,6 +714,7 @@ class Controller:
                 with runner.locked(job):return storage.evict(job)
             except runner.Pause:raise UserError('Job is already running.') from None
     def snapshot(self,after=0):
+        self.drain_export_queue()
         self.auto_check()
         self.auto_clean_empty_jobs()
         with self.lock:
@@ -640,7 +727,7 @@ class Controller:
                 jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings','auto_config')}|{'usage':d['usage'],'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
-        return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None,hd_authorized=workflow.authorized(self.root))
+        return dict(active=active,logs=logs,cursor=cursor,jobs=jobs,account=self.account_status(),tracking_available=importlib.util.find_spec('cv2') is not None,hd_authorized=workflow.authorized(self.root),export_queue=self.queue_snapshot())
 
 
 def create_app(controller,host,token):
@@ -741,6 +828,8 @@ def create_app(controller,host,token):
     def export_preference(data:dict):
         try:return {'hd_authorized':workflow.set_authorized(controller.root,data.get('enabled'))}
         except (ValueError,OSError,TypeError):raise UserError('Invalid export preference') from None
+    @app.post('/api/export-queue')
+    def export_queue(data:dict):return controller.manage_export_queue(data)
     @app.post('/api/export-cancel')
     def cancel_export():return controller.cancel_export()
     @app.post('/api/jobs/{jid}/resume-bulk')

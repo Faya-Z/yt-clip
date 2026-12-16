@@ -174,3 +174,6 @@
 !/delete_clip_v90.py
 !/test_delete_clip_v90.py
 !/test_browser_delete_clip_v90.py
+
+!/hd_session_v90.py
+!/test_export_queue_rc10.py
