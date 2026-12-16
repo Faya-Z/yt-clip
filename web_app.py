@@ -19,6 +19,7 @@ import release_safety_v84 as release_safety
 import bulk_recovery_v84 as bulk_recovery
 import rejection_v85 as rejection
 import job_cleanup_v90 as cleanup
+import tiktok_post_v90 as tiktok_post
 import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
@@ -89,7 +90,7 @@ class Controller:
     def __init__(self,root=ROOT,account=None):
         self.root=Path(root).resolve();self.jobs=self.root/'Jobs';self.imports=self.root/'Web_Imports'
         self.lock=threading.RLock();self.run=None;self.lines=collections.deque(maxlen=300);self.serial=0;self.worker=None;self.upload_lock=threading.Lock();self.shutdown=None
-        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set();self.last_empty_cleanup=None
+        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set();self.last_empty_cleanup=None;self.post_trends=tiktok_post.Trends(self.root)
     def account_status(self):
         with self.lock:
             status=self.account.status()
@@ -503,6 +504,8 @@ class Controller:
         request_files=[f for f in (p/'requests').glob('*.json') if f.is_file()]
         attempts=len(request_files)
         manifests=[]
+        if details:
+            self.post_trends.kick();post_ranks,post_source=self.post_trends.snapshot()
         for mf in sorted(p.glob('page_*/previews/manifest.json')):
             pg=mf.parent.parent.name
             if not PAGE.fullmatch(pg) or not mf.resolve().is_relative_to(p):continue
@@ -516,6 +519,7 @@ class Controller:
                 file=(mf.parent/filename).resolve()
                 if not file.is_relative_to(p) or not file.is_file():continue
                 row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename) if details else [],framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
+                if details:row.update(post_tags=tiktok_post.post_tags(c,post_ranks),post_tag_source=post_source,post_description=tiktok_post.clean_description(c.get('post_description')))
                 if details and human.SHA.fullmatch(c.get('sha256','')):
                     row.update(human.state(mf.parent.parent,c));
                     try:row['regenerated_captions']=regen.load(mf.parent.parent,c)
@@ -844,6 +848,7 @@ def main():
                             if removed:controller.log(f'Cleaned {len(removed)} abandoned temporary files in {job.name}.')
                     except (runner.Pause,OSError):continue
             controller.auto_check(initial=True)
+            controller.post_trends.enabled=True;controller.post_trends.kick()
             app=create_app(controller,host,secrets.token_urlsafe(32));config=uvicorn.Config(app,host='127.0.0.1',port=sock.getsockname()[1],access_log=False,log_level='warning',proxy_headers=False,workers=1);server=uvicorn.Server(config);controller.shutdown=lambda:setattr(server,'should_exit',True)
             print('StreamCut local web app: http://'+host,flush=True);print('Keep this window open. Browser tabs can be closed; stop from the dashboard when idle.',flush=True)
             def launch():

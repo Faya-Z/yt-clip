@@ -1,10 +1,10 @@
-# StreamCut V9.0 RC5.1 — release candidate
+# StreamCut V9.0 RC6 — release candidate
 
 StreamCut converts authorized YouTube replays into selected, reviewed short-form videos. It runs locally in Windows and uses the connected ChatGPT plan for editorial analysis only. No paid API fallback or automatic publishing.
 
 ## Start and use
 
-1. Install the V9.0 RC5 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC5.1.
+1. Install the V9.0 RC5 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC6.
 2. Workspace: paste an authorized replay URL, confirm permission and start analysis. Automatic analysis settings are enabled by default; the duration and discovery batch count determine initial limits, with additional footage expanded only for admitted leads. Chat replay is off. Keep additional purchased credits disabled. Use the existing connected account and saved model settings.
 3. Clip review: watch a clip, choose one of its five headlines in the dropdown, and adjust the start/end only if needed. Regenerate captions is optional, explicitly confirmed, and uses one request from the job's saved cap. Original options remain available. Use the ratings to report actual feedback; regeneration does not prove quality.
 4. Approve & export: 1080p by default, selected HD source interval only. Approve multiple clips using Select clips. Completed files are verified, then saved as short lowercase underscore-separated names in Downloads/StreamCut (or your configured folder). Older copies stay unchanged. If a copy fails, the verified job archive stays available; retry from Exports or Resume unfinished exports. Unchanged exports are reused. Progress is visible during the operation.
@@ -45,3 +45,6 @@ RC4: legacy terminal jobs with completed discovery and zero proposals are eligib
 
 ### RC5.1 maintenance
 A failed replay request no longer blocks other clips. Previously loaded cards are retained on a transient failure; the UI retries and reports the affected count. Status labels and changed preview metadata refresh correctly. Idle polling reuses unchanged metadata and avoids scanning the request directory twice. Editorial and export rules are unchanged.
+
+## RC6 — TikTok post descriptions
+Each review card has **Copy TikTok description** and an expandable preview. New clips get an optional short post line in the existing editorial response. Existing clips fall back to your selected headline or a factual title. Up to five relevant hashtags are added locally, with no extra AI request. Existing clips work too. The app attempts one public chart refresh per day while open, without sending clip content, using the independent Tk Trends public chart at https://www.gettktrends.com/tiktok-hashtags only where robots permits. Public rankings are not reach guarantees. The cached chart expires after 14 days; relevant researched defaults remain available offline. See TikTok guidance: https://newsroom.tiktok.com/5-tips-for-tiktok-creators?lang=en. No account connection or automatic posting.
