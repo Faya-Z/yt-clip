@@ -164,3 +164,7 @@
 !/test_v82.py
 !/test_v83.py
 !/test_browser_v83.py
+
+!/job_cleanup_v90.py
+!/test_v90rc2.py
+!/test_browser_v90rc2.py

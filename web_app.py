@@ -18,6 +18,7 @@ import caption_regeneration_v84 as regen
 import release_safety_v84 as release_safety
 import bulk_recovery_v84 as bulk_recovery
 import rejection_v85 as rejection
+import job_cleanup_v90 as cleanup
 import export_progress_v81 as export_progress
 import importlib.util
 from Collector_V4.framing_v65 import validate_overlay
@@ -70,7 +71,7 @@ class Controller:
     def __init__(self,root=ROOT,account=None):
         self.root=Path(root).resolve();self.jobs=self.root/'Jobs';self.imports=self.root/'Web_Imports'
         self.lock=threading.RLock();self.run=None;self.lines=collections.deque(maxlen=300);self.serial=0;self.worker=None;self.upload_lock=threading.Lock();self.shutdown=None
-        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set()
+        self.account=account if account is not None else account_store.Store(runner.p.STATE_DIR);self.auth_thread=None;self.auth_action=None;self.auth_notice="";self.regeneration_done=threading.Event();self.regeneration_done.set();self.last_empty_cleanup=None
     def account_status(self):
         with self.lock:
             status=self.account.status()
@@ -226,7 +227,8 @@ class Controller:
                     if action=='context':return human.prepare(job,page,cid)
                     if action=='save':
                         result=human.save(job,page,cid,data)
-                        if result['status']=='rejected':rejection.remove(job,page,cid)
+                        if result['status']=='rejected':
+                            rejection.remove(job,page,cid);self.last_empty_cleanup=None
                         return result
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
@@ -456,7 +458,7 @@ class Controller:
                 self.pause_path.touch();code=proc.wait()
         finally:
             with self.lock:
-                self.run.update(running=False,exit_code=code,ended=int(time.time()));self.log('Run ended. Saved progress is retained.\n');temp.cleanup()
+                self.run.update(running=False,exit_code=code,ended=int(time.time()));self.log('Run ended. Saved progress is retained.\n');temp.cleanup();self.last_empty_cleanup=None
     def pause(self):
         with self.lock:
             if not self.run or not self.run['running']:raise UserError('No active job.')
@@ -510,6 +512,52 @@ class Controller:
             queue=bulk_recovery.load(p);unfinished=sum(x['status']!='complete' for x in queue['items']) if queue else 0
         except (ValueError,OSError,KeyError,TypeError):unfinished=0
         return dict(auto_config=(p/runner.autoconfig.NAME).is_file(),unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
+    def empty_jobs(self):
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():raise UserError('Wait until StreamCut is idle.')
+            if self.jobs.exists() and (self.jobs.is_symlink() or cleanup.linked(self.jobs)):raise UserError('Unexpected linked jobs folder.')
+            rows=[]
+            for job in self.jobs.glob('*'):
+                plan=cleanup.inspect(job)
+                if plan:rows.append({'id':plan['id'],'bytes':plan['bytes']})
+            return {'jobs':rows,'bytes':sum(x['bytes'] for x in rows)}
+    def clean_empty_jobs(self,data):
+        ids=data.get('ids') if isinstance(data,dict) else None
+        if not isinstance(ids,list) or not ids or len(ids)>500 or not all(isinstance(x,str) and JOB_ID.fullmatch(x) for x in ids) or len(set(ids))!=len(ids) or data.get('consent') is not True:raise UserError('Confirm the exact empty jobs to remove.')
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():raise UserError('Wait until StreamCut is idle.')
+            if self.jobs.exists() and cleanup.linked(self.jobs):raise UserError('Unexpected linked jobs folder.')
+            removed=[];skipped=[];isolated=[];freed=0
+            for jid in ids:
+                job=self.jobs/jid
+                try:
+                    if not job.is_dir() or cleanup.linked(job):skipped.append(jid);continue
+                    with runner.locked(job):plan=cleanup.inspect(job)
+                    # Windows cannot rename a directory with its lock file open. Server lock
+                    # prevents new UI work; rename fails if another Windows process holds it.
+                    if not plan:skipped.append(jid);continue
+                    if cleanup.archive_and_remove(job,plan,self.root/'Job_Feedback',self.root/'Job_Cleanup'):
+                        removed.append(jid);freed+=plan['bytes']
+                    else:isolated.append(jid)
+                except (OSError,ValueError,runner.Pause):skipped.append(jid)
+            if self.run and self.run.get('job_id') in removed+isolated:self.run=None
+            return dict(removed=removed,skipped=skipped,isolated=isolated,freed_bytes=freed)
+    def auto_clean_empty_jobs(self):
+        """Sweep on first idle state refresh and after rejection/run completion."""
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']) or self.upload_lock.locked():return
+            now=time.monotonic()
+            if self.last_empty_cleanup is not None and now-self.last_empty_cleanup<30:return
+            self.last_empty_cleanup=now
+            try:
+                plan=self.empty_jobs()
+                ids=[row['id'] for row in plan['jobs']]
+                for start in range(0,len(ids),500):
+                    result=self.clean_empty_jobs({'ids':ids[start:start+500],'consent':True})
+                    for jid in result['removed']:self.log('Automatically removed empty completed replay '+jid+'; feedback retained.\n')
+                    for jid in result['isolated']:self.log('Empty replay '+jid+' isolated in Job_Cleanup; some files are locked.\n')
+                    if result['removed']:self.log(f"Automatic cleanup reclaimed {result['freed_bytes']/1048576:.1f} MiB.\n")
+            except (UserError,OSError,ValueError):self.log('Automatic empty-job cleanup skipped; saved files protected.\n')
     def storage_status(self):
         return storage.inventory(self.jobs,self.imports,self.root)
     def evict_cache(self,jid,data):
@@ -523,6 +571,7 @@ class Controller:
             except runner.Pause:raise UserError('Job is already running.') from None
     def snapshot(self,after=0):
         self.auto_check()
+        self.auto_clean_empty_jobs()
         with self.lock:
             active=dict(self.run) if self.run else None;logs=[x for x in self.lines if x['id']>after];cursor=self.serial
         jobs=[]
@@ -568,6 +617,10 @@ def create_app(controller,host,token):
         try:return controller.delivery_action(action,data)
         except ValueError as exc:raise UserError(str(exc)) from None
         except (OSError,TypeError,KeyError):raise UserError('Could not access the download folder. Check its path, permissions and available disk space.') from None
+    @app.get('/api/empty-jobs')
+    def empty_jobs():return controller.empty_jobs()
+    @app.post('/api/empty-jobs')
+    def clean_empty_jobs(data:dict):return controller.clean_empty_jobs(data)
     @app.get('/api/storage')
     def storage_status():return controller.storage_status()
     @app.post('/api/jobs/{jid}/evict-hd')
