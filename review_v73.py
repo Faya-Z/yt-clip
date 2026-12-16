@@ -116,10 +116,10 @@ def valid_choice(c,data,context=None):
             choice['crop_focus']={k:hint[k] for k in ('x','y')}
     if style=='v3' or 'skips' in data:
         if style!='v3' and data.get('skips'):raise ValueError('Internal cuts require V3 presentation')
-        choice['skips']=ranges80.valid_ms(data.get('skips',[]),a,b,minimum=20000 if c.get('editorial_version') in ('v80','v84','v86') and status=='approved' else 1000)
-    if c.get('editorial_version') in ('v80','v84','v86') and status=='approved' and b-a-sum(r['end_ms']-r['start_ms'] for r in choice.get('skips',[]))<20000:raise ValueError('Approved V8 cut must be at least 20 seconds')
+        choice['skips']=ranges80.valid_ms(data.get('skips',[]),a,b,minimum=20000 if c.get('editorial_version') in ('v80','v84','v86','v90') and status=='approved' else 1000)
+    if c.get('editorial_version') in ('v80','v84','v86','v90') and status=='approved' and b-a-sum(r['end_ms']-r['start_ms'] for r in choice.get('skips',[]))<20000:raise ValueError('Approved V8 cut must be at least 20 seconds')
     if any(k in data for k in ('subtitles','subtitle_offset','subtitle_size')):choice.update(subtitles=track,subtitle_offset=offset,subtitle_size=subsize)
-    if style=='v3' and (data.get('subtitle_correction')=='v84' or c.get('editorial_version') in ('v84','v86')):
+    if style=='v3' and (data.get('subtitle_correction')=='v84' or c.get('editorial_version') in ('v84','v86','v90')):
         choice['subtitle_correction']='v84'
     if placement=='auto' and 'resolved_placement' in data:
         if data['resolved_placement'] not in ('top','bottom') or track!='off' and data['resolved_placement']!='top':raise ValueError('Invalid resolved caption position')

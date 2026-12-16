@@ -36,6 +36,7 @@ V80_PROMPT=edit.V80_PROMPT+GROUP_FORMAT
 V84_PROMPT=edit.V84_PROMPT+GROUP_FORMAT
 V85_PROMPT=edit.V85_PROMPT+GROUP_FORMAT
 V86_PROMPT=edit.V86_PROMPT+GROUP_FORMAT
+V90_PROMPT=edit.V90_PROMPT+GROUP_FORMAT
 HISTORY=(V78_PROMPT,PROMPT,V80_PROMPT)
 
 def size(parts):
@@ -95,7 +96,7 @@ def scope(root):
     return m,by_name,doc
 
 
-def checked_group(raw,m,by_name,names,*,v79=False,v80=False,v84=False,v86=False):
+def checked_group(raw,m,by_name,names,*,v79=False,v80=False,v84=False,v86=False,v90=False):
     try:result=json.loads(raw)
     except ValueError:raise ValueError('Invalid grouped editorial JSON') from None
     if not isinstance(result,dict) or set(result)!={'sections'} or not isinstance(result['sections'],list):raise ValueError('Invalid grouped editorial envelope')
@@ -104,7 +105,7 @@ def checked_group(raw,m,by_name,names,*,v79=False,v80=False,v84=False,v86=False)
         if not isinstance(row,dict) or set(row)!={'section','decisions'}:raise ValueError('Invalid grouped editorial section')
         name=row['section']
         if not isinstance(name,str) or name not in names or name in rows:raise ValueError('Invalid grouped editorial section identity')
-        e=by_name[name];response=edit.decode(json.dumps({'decisions':row['decisions']},ensure_ascii=False),m,e,v79=v79,v80=v80,v84=v84,v86=v86)
+        e=by_name[name];response=edit.decode(json.dumps({'decisions':row['decisions']},ensure_ascii=False),m,e,v79=v79,v80=v80,v84=v84,v86=v86,v90=v90)
         cuts,_=edit.validate(m,e,response);rows[name]=(response,cuts)
     if set(rows)!=set(names):raise ValueError('Incomplete grouped editorial response')
     return rows
@@ -112,7 +113,7 @@ def checked_group(raw,m,by_name,names,*,v79=False,v80=False,v84=False,v86=False)
 
 def history(root,*,create=False):
     suffix=edit.calibration80.suffix(root,create=create)
-    return HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix,V86_PROMPT+suffix)
+    return HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix,V86_PROMPT+suffix,V90_PROMPT+suffix)
 
 def has_pending(root,model,request):
     if not request.recoverable:return False
@@ -140,7 +141,7 @@ def review(root,session,model,max_requests,request):
         if made>=max_requests:break
         if request.recoverable and not pending:continue
         def commit(raw):
-            checked=checked_group(raw,m,by_name,names,v79=prompt==PROMPT,v80=prompt.startswith((V80_PROMPT,V84_PROMPT,V85_PROMPT)),v84=prompt.startswith((V84_PROMPT,V85_PROMPT)),v86=prompt.startswith(V86_PROMPT))
+            checked=checked_group(raw,m,by_name,names,v79=prompt==PROMPT,v80=prompt.startswith((V80_PROMPT,V84_PROMPT,V85_PROMPT)),v84=prompt.startswith((V84_PROMPT,V85_PROMPT)),v86=prompt.startswith(V86_PROMPT),v90=prompt.startswith(V90_PROMPT))
             values={name:dict(model=model,provider='ChatGPT plan',fingerprint=doc['fingerprints'][name],response=checked[name][0]) for name in names}
             if any(values[name]!=value for name,value in existing.items()):raise ValueError('Saved grouped editorial response differs')
             for name in names:

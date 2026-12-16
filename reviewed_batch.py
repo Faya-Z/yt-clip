@@ -63,7 +63,7 @@ def inspect(z, decisions):
         s=known[cid]
         a,b=finite(c["start"]),finite(c["end"])
         if not s["source_start"]<=a<b<=s["source_end"] or not 1<=b-a<=100: raise ValueError("Cut outside source or duration limits")
-        if c.get('editorial_version') in ('v80','v84','v86'):
+        if c.get('editorial_version') in ('v80','v84','v86','v90'):
             ranges80.valid_ms([dict(start_ms=round(finite(x['start'])*1000),end_ms=round(finite(x['end'])*1000)) for x in c.get('internal_skips',[])],round(a*1000),round(b*1000),minimum=20000)
         if c.get("moment_rating") not in ("good","very good","approved"): raise ValueError("Positive moment decision required")
         if c.get("edit_approval") not in ("pending","approved") or c.get("caption_approval") not in ("pending","approved"): raise ValueError("Invalid approval status")
