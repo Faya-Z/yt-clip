@@ -34,3 +34,5 @@ body{font-size:14px}.sidebar{background:#14191e;padding:25px 15px;overflow:auto}
 .library-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.library-tools input{flex:1 1 240px;min-width:0}.library-tools button{flex:0 1 auto}.clip-source{display:block;text-align:left;overflow-wrap:anywhere;max-width:100%;margin:4px 0 10px}.review-selector #review-filter{max-width:100%;margin-bottom:8px}
 
 .post-copy{display:grid;gap:8px;margin:8px 0}.post-copy>button{justify-self:start}.post-description>summary{font-size:.85rem;color:var(--muted,#aaa);cursor:pointer}.post-description textarea{width:100%;resize:vertical;margin-top:8px;min-height:75px}.post-description .field-hint{margin:4px 0}
+
+.clip-delete{display:block;margin-top:14px;width:100%;min-height:38px;border:1px solid #a94b4b;border-radius:8px;background:#8e292e;color:#fff;font-weight:650;padding:8px 14px}.clip-delete:hover:not(:disabled){background:#b1353b}.clip-delete:disabled{opacity:.5;cursor:not-allowed}

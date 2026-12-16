@@ -1,10 +1,10 @@
-# StreamCut V9.0 RC8 — release candidate
+# StreamCut V9.0 RC9.1 — release update fix
 
 StreamCut converts authorized YouTube replays into selected, reviewed short-form videos. It runs locally in Windows and uses the connected ChatGPT plan for editorial analysis only. No paid API fallback or automatic publishing.
 
 ## Start and use
 
-1. Install the V9.0 RC8 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC8.
+1. Install the V9.0 RC9 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC9.1.
 2. Workspace: paste an authorized replay URL, confirm permission and start analysis. Automatic analysis settings are enabled by default; the duration and discovery batch count determine initial limits, with additional footage expanded only for admitted leads. Chat replay is off. Keep additional purchased credits disabled. Use the existing connected account and saved model settings.
 3. Clip review: watch a clip, choose one of its five headlines in the dropdown, and adjust the start/end only if needed. Regenerate captions is optional, explicitly confirmed, and uses one request from the job's saved cap. Original options remain available. Use the ratings to report actual feedback; regeneration does not prove quality.
 4. Approve & export: 1080p by default, selected HD source interval only. Approve multiple clips using Select clips. Completed files are verified, then saved as short lowercase underscore-separated names in Downloads/StreamCut (or your configured folder). Older copies stay unchanged. If a copy fails, the verified job archive stays available; retry from Exports or Resume unfinished exports. Unchanged exports are reused. Progress is visible during the operation.
@@ -55,3 +55,11 @@ New editorial proposals can include English translations of clearly intelligible
 
 ## RC8
 Review filters exclude jobs without reviewable clips. Rejected preview deletion retries while idle. Completed discovery with every proposal explicitly rejected can be reclaimed even when optional leads remain; surviving exports remain protected.
+
+## RC9 — published clip deletion
+
+The red Delete button on a reviewable clip permanently retires it in one click, without an editorial rejection. It deletes its preview, clip-owned derived exports and matching verified copies in known export folders. Shared evidence and other clips are protected. A completed empty job is removed by the existing idle cleanup when safe. Locked files retry automatically; explicit ratings and immutable editorial evidence remain until job cleanup (ratings may be archived). The button cannot delete files on the iPhone or TikTok, manually moved files, or unknown historical destination folders. Reject still preserves finished exports. No transfer feature or publishing automation was added.
+
+## RC9.1 — release activation
+
+Preserves RC9 one-click published clip deletion. The release kit can install over a verified existing release checkout, and activation can advance an already-published ancestor by a normal fast-forward push. Unrelated release histories are refused; no force push.

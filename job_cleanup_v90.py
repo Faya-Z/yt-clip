@@ -30,7 +30,7 @@ def inspect(job):
         for mf in job.glob('page_*/previews/manifest.json'):
             if linked(mf) or linked(mf.parent) or linked(mf.parent.parent):return None
             m=json.loads(mf.read_text('utf-8-sig'))
-            if not isinstance(m.get('clips'),list) or any(not rejection.rejected(mf.parent.parent,c) for c in m['clips']):return None
+            if not isinstance(m.get('clips'),list) or any(not (rejection.rejected(mf.parent.parent,c) or review.deleted(mf.parent.parent,c)) for c in m['clips']):return None
         queue=bulk.load(job)
         if queue:return None # Even a completed queue may refer to archived exports.
         size=0;rejects=[];count=0;manifests=0
@@ -55,6 +55,9 @@ def inspect(job):
                     if m.get('video_id')!=job.name[:11] or not isinstance(m.get('clips'),list):return None
                     for c in m['clips']:
                         count+=1
+                        if review.deleted(root.parent,c):
+                            if review.read(review.deleted_path(root.parent,c)).get('pending') is not False:return None
+                            continue
                         if not rejection.rejected(root.parent,c):return None
                         rejects.append({'page':parts[0],'clip_id':c['clip_id'],'title':c.get('title'),'captions':c.get('captions',[]),'start':c.get('start'),'end':c.get('end')})
         if type(status.get('previews')) is not int or status['previews']<0 or status['previews']!=count:return None

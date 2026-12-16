@@ -170,3 +170,7 @@
 !/test_browser_v90rc2.py
 
 !/tiktok_post_v90.py
+
+!/delete_clip_v90.py
+!/test_delete_clip_v90.py
+!/test_browser_delete_clip_v90.py

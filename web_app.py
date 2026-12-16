@@ -18,6 +18,7 @@ import caption_regeneration_v84 as regen
 import release_safety_v84 as release_safety
 import bulk_recovery_v84 as bulk_recovery
 import rejection_v85 as rejection
+import delete_clip_v90 as deletion
 import job_cleanup_v90 as cleanup
 import tiktok_post_v90 as tiktok_post
 import export_progress_v81 as export_progress
@@ -253,6 +254,25 @@ class Controller:
                         return result
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
+    def delete_clip(self,jid,page,cid):
+        with self.lock:
+            if self.auth_action or (self.run and self.run['running']):raise UserError('Wait for the current operation to finish.')
+            job=self.path(jid)
+            if not job.is_dir() or cleanup.linked(job) or cleanup.linked(self.jobs):raise UserError('Saved job not found or linked.')
+            try:
+                with runner.locked(job):
+                    destinations=[]
+                    if self.run and self.run.get('job_id')==jid:
+                        for row in [self.run,*self.run.get('bulk_results',[])]:
+                            if (row.get('page'),row.get('clip_id'))==(page,cid) and row.get('download_path'):destinations.append(Path(row['download_path']).parent)
+                    result=deletion.start(self.root,job,page,cid,destinations)
+            except runner.Pause:raise UserError('Job is already running.') from None
+            if self.run and self.run.get('job_id')==jid:
+                if (self.run.get('page'),self.run.get('clip_id'))==(page,cid):self.run=None
+                elif self.run.get('bulk_results'):self.run['bulk_results']=[x for x in self.run['bulk_results'] if (x.get('page'),x.get('clip_id'))!=(page,cid)]
+            self.last_empty_cleanup=None
+            self.auto_clean_empty_jobs()
+            return result
     def regenerate_captions(self,jid,page,cid,data):
         job=self.path(jid)
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm one caption-only ChatGPT request.')
@@ -318,7 +338,7 @@ class Controller:
             archive=job/'Exports'
             if archive.is_symlink():continue
             for path in archive.glob('*.mp4'):
-                if not delivery.NAME.fullmatch(path.name) or not path.name.startswith(job.name+'_page_') or path.is_symlink():continue
+                if not delivery.NAME.fullmatch(path.name) or not path.name.startswith(job.name+'_page_') or path.is_symlink() or deletion.archive_deleted(job,path):continue
                 try:
                     st=path.stat();rows.append(dict(job_id=job.name,name=path.name,display_name=delivery.event_stem(path)+'.mp4',bytes=st.st_size,updated=int(st.st_mtime)))
                 except OSError:continue
@@ -331,6 +351,7 @@ class Controller:
             if action=='settings':return dict(folder=delivery.set_folder(self.root,data.get('folder')))
             if action=='copy':
                 job=self.path(data.get('job_id'));path,digest=delivery.archived(job,data.get('name'))
+                if deletion.archive_deleted(job,path):raise UserError('Clip has been deleted.')
                 output=delivery.save(self.root,path,digest);return dict(path=str(output))
             raise UserError('Invalid export action.')
     def bulk_export(self,jid,data):
@@ -515,7 +536,7 @@ class Controller:
             if not isinstance(m,dict) or m.get('video_id')!=jid[:11] or not isinstance(m.get('clips',[]),list):continue
             for c in m.get('clips',[]):
                 if not isinstance(c,dict):continue
-                if rejection.rejected(mf.parent.parent,c):continue
+                if rejection.rejected(mf.parent.parent,c) or human.deleted(mf.parent.parent,c):continue
                 filename=c.get('file','')
                 if not isinstance(filename,str) or not CLIP.fullmatch(filename):continue
                 file=(mf.parent/filename).resolve()
@@ -584,7 +605,8 @@ class Controller:
                 for job in self.jobs.glob('*'):
                     if not JOB_ID.fullmatch(job.name) or not job.is_dir() or cleanup.linked(job):continue
                     try:
-                        with runner.locked(job):rejection.retry_rejected_previews(job)
+                        with runner.locked(job):
+                            rejection.retry_rejected_previews(job);deletion.retry(job)
                     except (OSError,ValueError,runner.Pause):continue
                 plan=self.empty_jobs()
                 ids=[row['id'] for row in plan['jobs']]
@@ -692,6 +714,12 @@ def create_app(controller,host,token):
         except UserError:raise
         except ValueError as exc:raise UserError(str(exc)) from None
         except (KeyError,OSError,TypeError):raise UserError('Could not save review; check the clip and retained footage.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/delete')
+    def delete_clip(jid:str,page:str,cid:str,data:dict):
+        if data.get('delete') is not True:raise UserError('Explicit deletion required.')
+        try:return controller.delete_clip(jid,page,cid)
+        except UserError:raise
+        except (ValueError,OSError,KeyError,TypeError) as exc:raise UserError('Could not delete clip: '+str(exc)[:220]) from None
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/caption-preview')
     def caption_preview(jid:str,page:str,cid:str,data:dict):
         try:return human.preview_caption(controller.path(jid),page,cid,data)

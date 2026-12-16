@@ -33,6 +33,7 @@ def lookup(job,page,cid,*,verify=False):
     rows=[c for c in manifest['clips'] if c.get('clip_id')==cid and c.get('file')==cid+'.mp4']
     if len(rows)!=1:raise ValueError('Unknown preview')
     c=rows[0];preview=inside(folder/'previews'/c['file'],folder)
+    if deleted(folder,c):raise ValueError('Clip has been deleted')
     if not SHA.fullmatch(c.get('sha256','')) or not preview.is_file() or not all(type(c.get(k)) in (int,float) and math.isfinite(c[k]) for k in ('start','end')) or not 0<=c['start']<c['end']<=86400:raise ValueError('Invalid preview identity')
     if verify and batch.sha(preview)!=c['sha256']:raise ValueError('Preview checksum changed')
     return folder,manifest,c
@@ -41,6 +42,20 @@ def lookup(job,page,cid,*,verify=False):
 def identity(c):
     return dict(clip_id=c['clip_id'],preview_sha256=c['sha256'],source_sha256=c.get('source_sha256'),start_ms=round(c['start']*1000),end_ms=round(c['end']*1000))
 
+
+
+def deleted_path(folder,c):
+    if not CID.fullmatch(c.get('clip_id','')):raise ValueError('Invalid clip identifier')
+    return inside(folder/'human_reviews'/(c['clip_id']+'.deleted.json'),folder)
+
+
+def deleted(folder,c):
+    try:
+        p=deleted_path(folder,c)
+        if p.is_symlink() or not p.is_file():return False
+        d=read(p)
+        return d.get('schema')==1 and d.get('status')=='deleted' and d.get('identity')==identity(c)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):return False
 
 def cache_paths(folder,c):
     section=c.get('source_section','');sha=c.get('source_sha256','')
