@@ -1,10 +1,10 @@
-# StreamCut V9.0 RC7 — release candidate
+# StreamCut V9.0 RC8 — release candidate
 
 StreamCut converts authorized YouTube replays into selected, reviewed short-form videos. It runs locally in Windows and uses the connected ChatGPT plan for editorial analysis only. No paid API fallback or automatic publishing.
 
 ## Start and use
 
-1. Install the V9.0 RC7 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC7.
+1. Install the V9.0 RC8 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC8.
 2. Workspace: paste an authorized replay URL, confirm permission and start analysis. Automatic analysis settings are enabled by default; the duration and discovery batch count determine initial limits, with additional footage expanded only for admitted leads. Chat replay is off. Keep additional purchased credits disabled. Use the existing connected account and saved model settings.
 3. Clip review: watch a clip, choose one of its five headlines in the dropdown, and adjust the start/end only if needed. Regenerate captions is optional, explicitly confirmed, and uses one request from the job's saved cap. Original options remain available. Use the ratings to report actual feedback; regeneration does not prove quality.
 4. Approve & export: 1080p by default, selected HD source interval only. Approve multiple clips using Select clips. Completed files are verified, then saved as short lowercase underscore-separated names in Downloads/StreamCut (or your configured folder). Older copies stay unchanged. If a copy fails, the verified job archive stays available; retry from Exports or Resume unfinished exports. Unchanged exports are reused. Progress is visible during the operation.
@@ -52,3 +52,6 @@ Each review card has **Copy TikTok description** and an expandable preview. New 
 ## RC7 — English subtitle translation and Windows loopback transport
 
 New editorial proposals can include English translations of clearly intelligible non-English timed transcript lines in the existing request. Original English and uncertain source lines remain; no new audio analysis or cloud request. Exact track, line ID and original text are validated; translation accuracy is not independently verified. Older jobs remain unchanged. Windows local HTTP uses a selector event loop to avoid the Proactor socket shutdown reset traceback; actual network errors are not suppressed.
+
+## RC8
+Review filters exclude jobs without reviewable clips. Rejected preview deletion retries while idle. Completed discovery with every proposal explicitly rejected can be reclaimed even when optional leads remain; surviving exports remain protected.

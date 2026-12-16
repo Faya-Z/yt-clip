@@ -248,6 +248,8 @@ class Controller:
                         result=human.save(job,page,cid,data)
                         if result['status']=='rejected':
                             rejection.remove(job,page,cid);self.last_empty_cleanup=None
+                            result['preview_delete_pending']=(job/page/'previews'/(cid+'.mp4')).exists()
+                            if result['preview_delete_pending']:self.log('Rejected preview file locked; automatic cleanup will retry.\n')
                         return result
                     if action=='feedback':return feedback.save(job,page,cid,data)
             except runner.Pause:raise UserError('Job is already running.') from None
@@ -578,6 +580,12 @@ class Controller:
             if self.last_empty_cleanup is not None and now-self.last_empty_cleanup<30:return
             self.last_empty_cleanup=now
             try:
+                # Retry physical deletion independently of whole-job eligibility.
+                for job in self.jobs.glob('*'):
+                    if not JOB_ID.fullmatch(job.name) or not job.is_dir() or cleanup.linked(job):continue
+                    try:
+                        with runner.locked(job):rejection.retry_rejected_previews(job)
+                    except (OSError,ValueError,runner.Pause):continue
                 plan=self.empty_jobs()
                 ids=[row['id'] for row in plan['jobs']]
                 for start in range(0,len(ids),500):

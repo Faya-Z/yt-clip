@@ -23,7 +23,7 @@ def inspect(job):
         discovery=status.get('discovery')
         complete_discovery=isinstance(discovery,dict) and discovery.get('review_complete') is True
         empty_terminal=type(status.get('previews')) is int and status['previews']==0 and complete_discovery
-        if not empty_terminal:
+        if not empty_terminal and not complete_discovery:
             if status.get('status')=='previews_ready_with_deferred_leads' and status.get('adaptive_complete') is not True:return None
             if any(status.get(k,0) for k in ('adaptive_pending','adaptive_unassessed','adaptive_over_budget')):return None
         # Avoid walking large active libraries every idle sweep when a surviving proposal is known.

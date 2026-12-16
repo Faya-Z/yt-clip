@@ -35,3 +35,24 @@ def remove(job,page,cid):
         except (OSError,ValueError,KeyError,TypeError):pass
     erase(folder/'previews'/c['file'])
     return removed
+
+
+def retry_rejected_previews(job):
+    """Retry only exact, verified, rejected preview files after Windows releases them."""
+    removed=[]
+    for mf in job.glob('page_*/previews/manifest.json'):
+        try:
+            if any(p.is_symlink() or getattr(p,'is_junction',lambda:False)() for p in (job,mf,mf.parent,mf.parent.parent)):continue
+            if not mf.resolve().is_relative_to(job.resolve()):continue
+            m=review.read(mf)
+            if m.get('schema')!=1 or m.get('video_id')!=job.name[:11]:continue
+            for c in m['clips']:
+                if not rejected(mf.parent.parent,c):continue
+                name=c.get('file','')
+                if name!=c.get('clip_id','')+'.mp4' or not review.CID.fullmatch(c.get('clip_id','')):continue
+                preview=mf.parent/name
+                if not preview.is_file() or preview.is_symlink():continue
+                try:removed.extend(remove(job,mf.parent.parent.name,c['clip_id']))
+                except (OSError,ValueError,TypeError,KeyError):continue
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):continue
+    return removed

@@ -3,7 +3,8 @@ from pathlib import Path
 import sys
 from update_streamcut import ROOT, REMOTE, RELEASE_BRANCH, BRANCH, git, out, idle, validate_tree, UpdateError
 
-TEST_BRANCH='streamcut-test-v90rc7'
+TEST_BRANCH='streamcut-test-v90rc8'
+TRANSLATION_BRANCH='streamcut-test-v90rc7'
 DESCRIPTION_BRANCH='streamcut-test-v90rc6'
 MAINTENANCE_BRANCH='streamcut-test-v90rc51'
 PREVIOUS_TEST_BRANCH='streamcut-test-v90rc5'
@@ -17,7 +18,7 @@ def setup(root=ROOT,remote=REMOTE):
         raise UpdateError('Unexpected origin. No files published.')
     with idle(root):
         branch=out(root,'branch','--show-current');head=out(root,'rev-parse','HEAD')
-        if branch not in (TEST_BRANCH,DESCRIPTION_BRANCH,MAINTENANCE_BRANCH,PREVIOUS_TEST_BRANCH,RELEASE_BRANCH):raise UpdateError('Install RC5, RC5.1, RC6 or RC7 first; no files published.')
+        if branch not in (TEST_BRANCH,TRANSLATION_BRANCH,DESCRIPTION_BRANCH,MAINTENANCE_BRANCH,PREVIOUS_TEST_BRANCH,RELEASE_BRANCH):raise UpdateError('Install RC5, RC5.1, RC6, RC7 or RC8 first; no files published.')
         if out(root,'status','--porcelain','--untracked-files=no'):
             raise UpdateError('Tracked changes exist. No files published.')
         if any((root/'.git'/name).exists() for name in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','sequencer')):
