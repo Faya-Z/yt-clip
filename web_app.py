@@ -831,6 +831,17 @@ def create_app(controller,host,token):
     return app
 
 
+def run_local_server(server,sock,platform=None):
+    """Windows loopback HTTP uses sockets only; jobs run via synchronous subprocesses.
+    Avoid the Proactor transport shutdown race (WinError 10054). Do not
+    suppress errors or alter the global event-loop policy.
+    """
+    if (sys.platform if platform is None else platform)=='win32':
+        import asyncio
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as loop:
+            loop.run(server.serve(sockets=[sock]))
+    else:server.run(sockets=[sock])
+
 def main():
     import uvicorn
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--no-browser',action='store_true');parser.add_argument('--port',type=int,default=0);a=parser.parse_args()
@@ -856,7 +867,7 @@ def main():
                     if server.started:open_browser('http://'+host);return
                     time.sleep(.1)
             if not a.no_browser:threading.Thread(target=launch,daemon=True).start()
-            try:server.run(sockets=[sock])
+            try:run_local_server(server,sock)
             finally:controller.close()
 
 if __name__=='__main__':main()

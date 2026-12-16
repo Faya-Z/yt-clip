@@ -63,6 +63,8 @@ import editorial_policy_v90 as policy90
 V90_PROMPT=V86_PROMPT.removesuffix(policy86.HEADLINES)+policy90.HEADLINES
 POST_TEXT_RULE="""\nOPTIONAL POST DESCRIPTION: after the five headlines are settled, include one additional field post_description in each proposed decision (outside caption_pool). This is the TikTok post text, not the on-screen headline. One short natural line, ideally 5–15 words, max 140 characters. Descriptive enough to understand the actual event; lightly sarcastic or funny if appropriate, never force a joke or make new claims. Do not copy the selected headline verbatim if a natural alternative exists. For sincere or sensitive moments, use respectful plain wording. No hashtags, mentions, links, CTA or engagement bait; the app adds relevant hashtags locally. Do not change selection, timing or the five headlines for this optional field. Reject decisions stay unchanged. If unsure, omit it. No extra response or request."""
 V90_POST_PROMPT=V90_PROMPT+POST_TEXT_RULE
+from Collector_V4 import subtitle_translation_v90 as translation
+V90_TRANSLATION_PROMPT=V90_POST_PROMPT+translation.RULE
 PROMPT_HISTORY = (LEGACY_PROMPT,V72_PROMPT,V73_PROMPT,V74_PROMPT,V77_PROMPT,V78_PROMPT,V79_PROMPT,V80_PROMPT)
 
 
@@ -75,7 +77,7 @@ def boundary_review(value,a,p,b):
     if not all(text(value.get(k),500) for k in keys) or value.get('uncertainty') not in ('none','opening','ending','both'):raise ValueError('Invalid boundary rationale')
     return dict(essential_start=es,reaction_end=reaction,uncertainty=value['uncertainty'],**{k:value[k] for k in keys})
 
-def decode(raw,m,e,*,v79=False,v80=False,v84=False,v86=False,v90=False,post_text=False):
+def decode(raw,m,e,*,v79=False,v80=False,v84=False,v86=False,v90=False,post_text=False,translate=False):
     try:r=json.loads(raw)
     except ValueError:raise cloud.CloudError('Invalid JSON. No retry or saved decision.') from None
     if isinstance(r,dict) and set(r)=={'decisions'} and isinstance(r['decisions'],list):
@@ -88,6 +90,7 @@ def decode(raw,m,e,*,v79=False,v80=False,v84=False,v86=False,v90=False,post_text
     if (v79 or v80 or v86 or v90) and isinstance(r,dict):
         r['editorial_policy']='v90' if v90 else 'v86' if v86 else 'v84' if v84 else 'v80' if v80 else 'v79'
         if post_text:r['post_text_policy']=1
+        if translate:r['subtitle_translation_policy']=1
     return r
 
 def load(p):return json.loads(Path(p).read_text('utf-8-sig'))
@@ -137,6 +140,9 @@ def validate(manifest,evidence,response):
             from tiktok_post_v90 import clean_description
             post=clean_description(d.get('post_description'))
             if post:cuts[-1]['post_description']=post
+        if response.get('subtitle_translation_policy')==1:
+            translated=translation.validated(d.get('subtitle_translations'),evidence.get('tracks',{}),evidence['source_start'],evidence['source_end'])
+            if translated:cuts[-1]['subtitle_translations']=translated
         if fresh:
             cuts[-1].update(editorial_version=response['editorial_policy'],internal_skips=skips)
         if response.get('editorial_policy') in ('v79','v80','v84','v86','v90'):
@@ -186,7 +192,7 @@ def evidence_fingerprint(root,e):
 
 def prompt_history(root,*,create=False):
     suffix=calibration80.suffix(root,create=create)
-    return PROMPT_HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix,V86_PROMPT+suffix,V90_PROMPT+suffix,V90_POST_PROMPT+suffix)
+    return PROMPT_HISTORY+((V80_PROMPT+suffix,) if suffix else ())+(V84_PROMPT+suffix,V85_PROMPT+suffix,V86_PROMPT+suffix,V90_PROMPT+suffix,V90_POST_PROMPT+suffix,V90_TRANSLATION_PROMPT+suffix)
 
 def has_pending(root,model,request):
     if not request.recoverable:return False
@@ -228,7 +234,7 @@ def review(root,session,model,max_requests,request=cloud.respond):
         if made>=max_requests:break
         if hasattr(request,'recoverable') and request.recoverable and not pending:continue
         def commit(raw):
-            response=decode(raw,m,e,v79=prompt==V79_PROMPT,v80=prompt.startswith(V80_PROMPT),v84=prompt.startswith(V84_PROMPT),v86=prompt.startswith(V86_PROMPT),v90=prompt.startswith(V90_PROMPT),post_text=prompt.startswith(V90_POST_PROMPT));cuts,_=validate(m,e,response)
+            response=decode(raw,m,e,v79=prompt==V79_PROMPT,v80=prompt.startswith(V80_PROMPT),v84=prompt.startswith(V84_PROMPT),v86=prompt.startswith(V86_PROMPT),v90=prompt.startswith(V90_PROMPT),post_text=prompt.startswith(V90_POST_PROMPT),translate=prompt.startswith(V90_TRANSLATION_PROMPT));cuts,_=validate(m,e,response)
             if prompt in (V77_PROMPT,V78_PROMPT,V79_PROMPT) or prompt.startswith((V80_PROMPT,V86_PROMPT,V90_PROMPT)):
                 headline_advisories(cuts)
             value=dict(model=model,provider='ChatGPT plan',fingerprint=fp,response=response)

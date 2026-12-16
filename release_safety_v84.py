@@ -57,7 +57,7 @@ def correction(data,other):
     """Tiny spelling-only repair when a creator track corroborates the auto track.
     No guessing missing words, dialogue, names, speech ownership or translation.
     """
-    if not data or not other:return data
+    if not data or not other or data.get('translated_lines') or other.get('translated_lines'):return data
     a=data.get('source_label','');b=other.get('source_label','')
     if not a.startswith('YouTube auto captions · ') or not b.startswith('Creator captions · '):return data
     if a.split(' · ')[-1].removesuffix('-orig')!=b.split(' · ')[-1].removesuffix('-orig'):return data

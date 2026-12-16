@@ -45,11 +45,23 @@ def load(manifest,clip,track,offset_ms=0,*,interval=None):
     if not t:raise ValueError('Subtitle track unavailable')
     rows=t.get('lines',[])
     if not isinstance(rows,list) or len(rows)>5000:raise ValueError('Invalid subtitle lines')
-    cues=[];delta=offset_ms/1000
+    # Optional translation is bound to exact source lines and original clocks.
+    # The same loader serves previews, SRT/VTT and both render paths.
+    translated={}
+    if cs[0].get('subtitle_translations'):
+        try:
+            if __package__:from .subtitle_translation_v90 import validated
+            else:from subtitle_translation_v90 import validated
+            translated={r['line_id']:r for r in validated(cs[0]['subtitle_translations'],e.get('tracks',{}),e['source_start'],e['source_end']) if r['track']==track}
+        except (ImportError,ValueError,TypeError,KeyError):pass
+    cues=[];delta=offset_ms/1000;translated_count=0
     for row in rows:
         x,y,txt=row['start'],row['end'],row['text']
         if not finite(x) or not finite(y) or not x<=y or not isinstance(txt,str) or len(txt)>2000:raise ValueError('Invalid subtitle line')
-        # Keep only source text; strip control characters, and prevent markup injection.
+        candidate=translated.get(row.get('id'))
+        if candidate and candidate['source_text']==txt and candidate['start']==x and candidate['end']==y and y+delta>a and x+delta<b:
+            txt=candidate['english'];translated_count+=1
+        # Keep only source or evidence-bound translated text; prevent markup injection.
         txt=' '.join(''.join(c if unicodedata.category(c) not in ('Cc','Cs') else ' ' for c in txt).split())
         if not txt or y<=x or y+delta<=a or x+delta>=b:continue
         lines=textwrap.wrap(txt,width=40,break_long_words=True,break_on_hyphens=False)
@@ -66,7 +78,7 @@ def load(manifest,clip,track,offset_ms=0,*,interval=None):
         if clean and clean[-1]['end_ms']-clean[-1]['start_ms']<180:clean.pop()
         if c['end_ms']-c['start_ms']>=180:clean.append(c)
     if not clean:raise ValueError('No timed subtitles in this cut')
-    return dict(track=track,source_label=str(t.get('caption',''))[:200],offset_ms=offset_ms,cues=clean,source_sha256=s['evidence'],timing='Source caption timings; split lines estimated; transcription not independently verified.')
+    return dict(track=track,source_label=str(t.get('caption',''))[:200],offset_ms=offset_ms,cues=clean,source_sha256=s['evidence'],timing='Source caption timings; split lines estimated; transcription not independently verified.' + (' English translations from existing source text; not independently verified.' if translated_count else ''),**({'translated_lines':translated_count} if translated_count else {}))
 
 def available(manifest,clip):
     out=[]
