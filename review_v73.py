@@ -12,6 +12,7 @@ import caption_position
 import edit_ranges_v80 as ranges80
 import presentation_v80 as v3
 import streamcut_styles as styles
+import reaction_v91 as reaction
 
 PAGE=re.compile(r'page_[0-9]{3,4}\Z'); CID=re.compile(r'c[0-9]{3,6}\Z'); SHA=re.compile(r'[a-f0-9]{64}\Z')
 
@@ -148,6 +149,8 @@ def valid_choice(c,data,context=None):
         elif 'subtitle_key' not in data:
             palette=styles.select(c)[1]
             if palette!='context':choice['subtitle_palette']=palette
+    if data.get('reaction_ms') is not None and status!='rejected':
+        reaction.validate(c,choice,data['reaction_ms'])
     if 'subtitle_key' in data:
         if track=='off' or not isinstance(data['subtitle_key'],str) or not re.fullmatch('[a-f0-9]{20}',data['subtitle_key']):raise ValueError('Invalid subtitle identity')
         choice['subtitle_key']=data['subtitle_key']
@@ -164,6 +167,7 @@ def subtitle_data(folder,c,choice):
             except (ValueError,OSError,KeyError,TypeError):other=None
             data=correction(data,other)
         data=ranges80.remap(styles.apply_palette(v3.subtitle_groups(data),choice.get('subtitle_palette')),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
+        data=reaction.captions(data,choice)
     if choice.get('subtitle_key') and (not data or subtitles.key(data,choice.get('subtitle_size',54))!=choice['subtitle_key']):raise ValueError('Subtitle evidence changed; save the review again')
     return data
 
