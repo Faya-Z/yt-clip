@@ -18,14 +18,23 @@ def choose_transport(info,language,requested='auto'):
     return 'indexed',sections.choose(info,language)
 
 @contextlib.contextmanager
-def open_media(plan,budget,requested='auto',resolution=360):
+def open_media(plan,budget,requested='auto',resolution=360,*,cache=None):
     from yt_dlp import YoutubeDL
     os.environ['PATH']=str(Path(sys.executable).parent)+os.pathsep+os.environ.get('PATH','')
     log=collect.Logger()
     with YoutubeDL(dict(compat_opts={'no-certifi'},quiet=True,noprogress=True,logger=log,noplaylist=True,skip_download=True,socket_timeout=20,retries=0,extractor_retries=0,check_formats=False)) as ydl:
         budget.diagnostics['stage']='metadata'
-        info=ydl.extract_info(yt.watch(plan['video_id']),download=False);yt.validate_info(info,plan['video_id'],plan['duration'])
-        if any(k.split(':')[-1] in ('access_restricted','rate_limited','http_forbidden') for k in log.events):raise SectionError('provider_access_refused')
+        def fetch():
+            try:
+                info=ydl.extract_info(yt.watch(plan['video_id']),download=False)
+                yt.validate_info(info,plan['video_id'],plan['duration'])
+                if any(k.split(':')[-1] in ('access_restricted','rate_limited','http_forbidden') for k in log.events):
+                    raise SectionError('provider_access_refused')
+                return info
+            except Exception as exc:
+                collect.record_failure(log,exc,budget.diagnostics)
+                raise
+        info=fetch() if cache is None else cache.get(plan,fetch)
         budget.diagnostics['stage']='format_selection'
         language=plan.get('language') or yt.original_language(info)
         if resolution!=360:
