@@ -11,6 +11,7 @@ from Collector_V4 import subtitles_v66 as subtitles
 import caption_position
 import edit_ranges_v80 as ranges80
 import presentation_v80 as v3
+import streamcut_styles as styles
 
 PAGE=re.compile(r'page_[0-9]{3,4}\Z'); CID=re.compile(r'c[0-9]{3,6}\Z'); SHA=re.compile(r'[a-f0-9]{64}\Z')
 
@@ -139,6 +140,14 @@ def valid_choice(c,data,context=None):
     if placement=='auto' and 'resolved_placement' in data:
         if data['resolved_placement'] not in ('top','bottom') or track!='off' and data['resolved_placement']!='top':raise ValueError('Invalid resolved caption position')
         choice['resolved_placement']=data['resolved_placement']
+    if style=='v3' and track!='off':
+        if 'subtitle_palette' in data:
+            palette=data['subtitle_palette']
+            if not isinstance(palette,str) or palette not in styles.PALETTES:raise ValueError('Invalid subtitle palette')
+            choice['subtitle_palette']=palette
+        elif 'subtitle_key' not in data:
+            palette=styles.select(c)[1]
+            if palette!='context':choice['subtitle_palette']=palette
     if 'subtitle_key' in data:
         if track=='off' or not isinstance(data['subtitle_key'],str) or not re.fullmatch('[a-f0-9]{20}',data['subtitle_key']):raise ValueError('Invalid subtitle identity')
         choice['subtitle_key']=data['subtitle_key']
@@ -154,7 +163,7 @@ def subtitle_data(folder,c,choice):
             try:other=subtitles.load(folder/'previews/manifest.json',c['clip_id'],'alternative' if data['track']=='primary' else 'primary',choice.get('subtitle_offset',0),interval=(choice['start_ms']/1000,choice['end_ms']/1000))
             except (ValueError,OSError,KeyError,TypeError):other=None
             data=correction(data,other)
-        data=ranges80.remap(v3.subtitle_groups(data),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
+        data=ranges80.remap(styles.apply_palette(v3.subtitle_groups(data),choice.get('subtitle_palette')),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
     if choice.get('subtitle_key') and (not data or subtitles.key(data,choice.get('subtitle_size',54))!=choice['subtitle_key']):raise ValueError('Subtitle evidence changed; save the review again')
     return data
 
