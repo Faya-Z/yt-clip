@@ -51,7 +51,7 @@ MESSAGES = {
     'missing_duration': 'YouTube returned no usable replay duration.',
     'invalid_metadata': 'YouTube returned incomplete or mismatched replay metadata.',
     'unavailable': 'The requested YouTube resource was unavailable.',
-    'format': 'No usable format was reported.',
+    'format': 'No compatible review tracks advertised. No AI requests sent.',
 }
 
 
@@ -209,6 +209,12 @@ def supplementary(yt,ydl,info,signals,lang,work,notify,prior=None,strict_access=
         signals['alternative']=old
 
 
+def review_formats(info,language):
+    from media_collect_v46 import choose_transport,SectionError
+    try:mode,_=choose_transport(info,language)
+    except SectionError:raise ValueError('No compatible review formats') from None
+    return mode
+
 def collect(url, lang, out, *, skip_chat=False, refresh=False, refresh_captions=False, after_signals=None, strict_access=False):
     import youtube_source as yt
     from yt_dlp import YoutubeDL
@@ -247,6 +253,9 @@ def collect(url, lang, out, *, skip_chat=False, refresh=False, refresh_captions=
                 yt.validate_info(info, vid)
                 if strict_access and any(k.split(':')[-1] in ('access_restricted','rate_limited','http_forbidden') for k in log.events):
                     raise ValueError('provider access restricted')
+                if strict_access and os.environ.get('STREAMCUT_CHECK_TRACKS')=='1':
+                    mode=review_formats(info,lang or yt.original_language(info))
+                    print('Review formats advertised ('+mode+'). Later access may change.',flush=True)
                 diag['available'] = dict(heatmap_points=len(info.get('heatmap') or []), chapters=len(info.get('chapters') or []), creator_caption_languages=sorted(k for k in (info.get('subtitles') or {}) if k!='live_chat'), auto_caption_languages=sorted(info.get('automatic_captions') or {}), replay_chat=bool((info.get('subtitles') or {}).get('live_chat')), video_formats=len(info.get('formats') or []))
                 diag['stage']='signals'
                 if refresh_captions or (prior and not refresh and not skip_chat): yt.validate_duration(prior['duration'], float(info['duration']))
