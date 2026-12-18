@@ -225,7 +225,14 @@ def respond(session,model,content,instructions,*,usage_observer=None):
     if any(not isinstance(x,dict) or x.get('type') not in ('input_text','input_image') for x in content):raise CloudError('Only text and still image evidence supported')
     body=dict(model=model,input=[dict(role='user',content=content)],instructions=instructions,store=False,stream=True)
     if len(json.dumps(body,ensure_ascii=False).encode())>12*1024*1024:raise CloudError('Evidence exceeds per-request limit')
-    with http(API+'/responses',body=body,token=session.access(),timeout=180) as r:return read_sse(r,usage_observer)
+    token=session.access()
+    try:
+        with http(API+'/responses',body=body,token=token,timeout=300) as r:
+            return read_sse(r,usage_observer)
+    except TimeoutError:
+        raise CloudError('Timed out waiting for streamed AI output. Validated progress retained. Resume the saved job to retry unfinished work. This attempt may count toward usage.') from None
+    except (ConnectionError, OSError):
+        raise CloudError('AI connection interrupted during response. No automatic retry. Check your connection and resume the saved job.') from None
 
 def end_session(session):
     """Best-effort revocation of renewable session, then clear memory unconditionally."""
