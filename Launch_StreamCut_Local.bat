@@ -22,6 +22,11 @@ where ffmpeg >nul 2>&1
 if errorlevel 1 goto noffmpeg
 where ffprobe >nul 2>&1
 if errorlevel 1 goto noffmpeg
+if defined STREAMCUT_SHARE_EDITORIAL_VAULT (
+  echo Running offline StreamCut vault checks...
+  "%PY%" vault_preflight.py
+  if errorlevel 1 goto failed
+)
 "%PY%" web_app.py
 if errorlevel 1 goto failed
 exit /b 0
