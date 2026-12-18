@@ -48,6 +48,37 @@ def collect(job):
         except (OSError,ValueError,KeyError,TypeError,StopIteration):continue
     return rows
 
+
+def with_archive(job, rows):
+    """Fill unused slots with explicit archived contrasts. Never include free text notes."""
+    folder=job.parent.parent/'Job_Feedback'
+    try:
+        if not folder.is_dir() or folder.resolve()!=folder:return rows
+        files=sorted((p for p in folder.glob('*.json') if not p.is_symlink()),
+                     key=lambda p:p.stat().st_mtime_ns,reverse=True)[:20]
+    except (OSError,RuntimeError):return rows
+    for path in files:
+        if len(rows)>=MAX_EXAMPLES:break
+        try:
+            doc=read(path,folder)
+            name=doc['job']
+            if not JOB.fullmatch(name) or name==job.name or not re.fullmatch(re.escape(name)+r'-[a-f0-9]{32}\.json',path.name):continue
+            bundle=doc['feedback']
+            if doc['schema']!=1 or bundle['schema']!=1 or bundle['job']!=name:continue
+            for item in bundle['feedback']:
+                if len(rows)>=MAX_EXAMPLES:break
+                if item['schema']!=1 or not CID.fullmatch(item['identity']['clip_id']) or not PAGE.fullmatch(item['page']):continue
+                caps,labels=item['captions'],item['labels']
+                if not isinstance(caps,list) or not isinstance(labels,list) or len(caps)!=5 or len(labels)!=5:continue
+                row=dict(event=str(item.get('title') or 'Prior clip')[:160])
+                for label in ('usable','not_usable'):
+                    row[label]=[c for c,l in zip(caps,labels) if l==label][:2]
+                if not row['usable'] or not row['not_usable']:continue
+                validate([row])
+                if row not in rows:rows.append(row)
+        except (OSError,ValueError,KeyError,TypeError,RuntimeError):continue
+    return rows
+
 def suffix(editing_root,*,create=False):
     # Normal install keeps all jobs below Jobs/. Don't inspect arbitrary sibling dirs.
     job=Path(editing_root).resolve().parent.parent
@@ -61,7 +92,7 @@ def suffix(editing_root,*,create=False):
         rows=collect(job)
         doc=dict(schema=1,examples=rows)
         notes=vault.configured_notes()
-        if notes:doc.update(vault_notes=notes,style_guide=styles.guide())
+        if notes:doc.update(examples=with_archive(job,rows),vault_notes=notes,style_guide=styles.guide())
         cloud.atomic_json(path,doc)
     else:return ''
     context=vault.render(doc.get('vault_notes',[]))
