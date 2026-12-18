@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse, contextlib, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import pipeline as p
+import replay_recovery_v91 as recovery
+from Collector_V4 import review_session_v91 as review_session
 import discovery_v69 as discovery
 import candidate_rank as rank
 import adaptive_planner as adaptive
@@ -290,6 +292,8 @@ def prepare_source(root,vid,bundle=None,*,allow_text_only=False):
         if not found:
             from Collector_V4.collect import saved_failure
             reason=saved_failure(out/vid,vid)
+            if recovery.candidate(root):
+                raise Pause((reason or 'Replay metadata unavailable.')+' Use Start or Resume for one confirmed check when available.')
             raise Pause(reason or 'No usable replay evidence. Collection diagnostics retained.')
         f,m=max(found,key=lambda pair:(sum(r['usable'] for r in pair[1]['inputs'].values()),pair[1]['status']=='complete',pair[0].stat().st_mtime_ns))
         if not allow_text_only and not m.get('inputs',{}).get('visuals',{}).get('usable'):
@@ -325,8 +329,14 @@ def collect_page(root,plan,local=None):
     write(marker,dict(plan_sha256=fingerprint(plan),status='submitted'))
     args=[ROOT/'Collector_V4/media_collect_v46.py','--plan',path,'--output',out,'--max-mib','96']
     if local is not None:args+=['--local',local]
-    code=call(args);ok=complete_footage(footage,plan);write(marker,dict(plan_sha256=fingerprint(plan),status='complete' if ok else 'stopped',exit_code=code))
-    if not ok:raise Pause('Selective footage incomplete. No retry or alternate transport.')
+    if local is None and review_session._active is not None:
+        code=review_session._active.page(root.parent,root.name)
+    else:code=call(args)
+    ok=complete_footage(footage,plan);write(marker,dict(plan_sha256=fingerprint(plan),status='complete' if ok else 'stopped',exit_code=code))
+    if not ok:
+        if recovery.candidate(root.parent):
+            raise Pause('Metadata stopped before footage transfer. Previews retained. Resume only after the public replay is available again.')
+        raise Pause('Selective footage incomplete. No retry or alternate transport.')
     return footage
 
 def bind(path,value):
@@ -518,13 +528,13 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
         summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--auto-config',action='store_true',help='Configure analysis from replay duration and expand footage for admitted candidates');ap.add_argument('--allow-text-only',action='store_true',help='Explicit opt-in to lower confidence analysis when visual evidence is missing');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--auto-config',action='store_true',help='Configure analysis from replay duration and expand footage for admitted candidates');ap.add_argument('--allow-text-only',action='store_true',help='Explicit opt-in to lower confidence analysis when visual evidence is missing');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--metadata-recheck',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
     try:
         if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600) or (a.adaptive_seconds is not None and not valid_int(a.adaptive_seconds,60,3600)):raise ValueError('Invalid budget')
         bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
         if a.name and not re.fullmatch('[A-Za-z0-9_-]{1,40}',a.name):raise ValueError('Invalid job suffix')
         root=(a.jobs/(vid+('-'+a.name if a.name else ''))).resolve()
-        with locked(root):
+        with locked(root), recovery.recheck(root,a.metadata_recheck), review_session.session():
             emit('Job: '+str(root));emit('Stage: Preparing saved evidence' if (root/'source.zip').is_file() else 'Stage: Collecting evidence');job=prepare_source(root,vid,bundle,allow_text_only=a.allow_text_only or a.local is not None);emit(json.dumps(p.progress(job),indent=2))
             if a.prepare_only:return 0
             require_visual_evidence(root,job,allow_text_only=a.allow_text_only or a.local is not None)
