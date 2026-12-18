@@ -103,7 +103,10 @@ def cloud_session(saved=False):
 
 class RequestBudget:
     """Persist attempts before dispatch. A request count is not a usage estimate."""
-    def __init__(self,root,limit,total_limit,request=None,stop_path=None):
+    def __init__(self,root,limit,total_limit,request=None,stop_path=None,token_limit=0):
+        if not valid_int(token_limit,0,10000000):raise ValueError('Invalid token pause')
+        self.stage='other'
+        self.token_limit=token_limit
         if not valid_int(limit,1,100) or not valid_int(total_limit,1,500):raise ValueError('Invalid request cap')
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.limit=limit;self.total_limit=total_limit;self.stop_path=Path(stop_path) if stop_path else None;self.used=0;self.discovery_repairs=0;self.request=request or cloud.respond;self.entries=[]
@@ -127,19 +130,33 @@ class RequestBudget:
     @property
     def paused(self):return bool(self.stop_path and self.stop_path.exists())
     @property
-    def remaining(self):return 0 if self.paused else max(0,min(self.limit-self.used,self.total_limit-len(self.entries)))
+    def remaining(self):return 0 if self.paused or self.at_threshold else max(0,min(self.limit-self.used,self.total_limit-len(self.entries)))
     @property
     def recoverable(self):
         # Only exact request-bound pending records can actually be committed by editorial().
         # Allow one attempt to recover with zero allowance; __call__ still blocks all new requests.
         return not (self.stop_path and self.stop_path.exists()) and any((self.root/'pending').glob('*.json'))
+    @staticmethod
+    def tokens(row):
+        usage=row.get('usage',{})
+        return usage.get('total_tokens',usage.get('input_tokens',0)+usage.get('output_tokens',0))
+    @property
+    def run_tokens(self):
+        return sum(self.tokens(r) for r in self.entries[len(self.entries)-self.used:])
+    @property
+    def at_threshold(self):
+        return self.token_limit and self.run_tokens>=self.token_limit
     def summary(self):
-        return dict(run_attempts=self.used,job_attempts=len(self.entries),remaining_this_run=self.remaining,job_attempt_cap=self.total_limit,reported_tokens={k:sum(r.get('usage',{}).get(k,0) for r in self.entries) for k in ('input_tokens','output_tokens','total_tokens')},usage_records=sum(bool(r.get('usage')) for r in self.entries))
+        stages={}
+        for row in self.entries:
+            stage=row.get('stage','previous')
+            stages[stage]=stages.get(stage,0)+self.tokens(row)
+        return dict(reported_by_stage=stages,run_reported_tokens=self.run_tokens,run_token_pause=self.token_limit,run_attempts=self.used,job_attempts=len(self.entries),remaining_this_run=self.remaining,job_attempt_cap=self.total_limit,reported_tokens={k:sum(r.get('usage',{}).get(k,0) for r in self.entries) for k in ('input_tokens','output_tokens','total_tokens')},usage_records=sum(bool(r.get('usage')) for r in self.entries))
     def __call__(self,session,model,content,instructions,*,receipt=None):
         if not self.remaining:raise Pause('Request cap reached.')
         i=len(self.entries)+1;dest=self.root/f'{i:06}.json'
         payload=dict(model=model,content=content,instructions=instructions)
-        row=dict(attempt=i,model=model,request_sha256=fingerprint(payload),images=sum(c['type']=='input_image' for c in content),created=int(time.time()),status='submitted')
+        row=dict(attempt=i,stage=self.stage,model=model,request_sha256=fingerprint(payload),images=sum(c['type']=='input_image' for c in content),created=int(time.time()),status='submitted')
         if dest.exists():raise ValueError('Attempt exists')
         write(dest,row);self.entries.append(row);self.used+=1
         def usage(d):
@@ -150,7 +167,11 @@ class RequestBudget:
             row.update(status='interrupted' if isinstance(exc,KeyboardInterrupt) else 'failed',error_category=type(exc).__name__);write(dest,row);raise
         checksum=hashlib.sha256(raw.encode()).hexdigest()
         if receipt is not None:write(receipt,dict(attempt=i,request_sha256=row['request_sha256'],response_sha256=checksum,usage=row.get('usage',{}),raw=raw))
-        row.update(status='received',response_sha256=checksum);write(dest,row);return raw
+        row.update(status='received',response_sha256=checksum);write(dest,row)
+        if row.get('usage'):
+            emit(f'{self.stage} · {self.tokens(row):,} reported tokens · {self.run_tokens:,} this run')
+        else:emit('Usage unavailable for this request. Token pause counts reported usage only.')
+        return raw
     def has_pending(self,model,content,instructions):
         key=fingerprint(dict(model=model,content=content,instructions=instructions))
         return (self.root/'pending'/f'{key}.json').is_file()
@@ -282,7 +303,8 @@ def prepare_source(root,vid,bundle=None,*,allow_text_only=False):
                 if old.get('status')=='no_frames':args+=['--retry-visuals-only'];break
             except (OSError,ValueError,KeyError,zipfile.BadZipFile):pass
         # The collector itself enforces provider refusal restrictions on retries.
-        call(args)
+        if allow_text_only:call(args)
+        else:subprocess.call([sys.executable,*map(str,args)],cwd=ROOT,env=dict(os.environ,STREAMCUT_CHECK_TRACKS='1'))
         found=[]
         for f in (out/vid).glob(f'StreamCut_Replay_{vid}_*.zip'):
             try:
@@ -383,7 +405,7 @@ def process_page(root,i,plan,budget,session,model,signals,local=None):
     page=root/f'page_{i:03}'
     if not budget.remaining and not (page/'editing'/'manifest.json').exists():raise Pause('Budget reached before next media/AI pass.')
     emit(f'Media and editing page {i}')
-    emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
+    budget.stage='editing';emit('Stage: Footage');footage=collect_page(page,plan,local);emit('Stage: Editing evidence');evidence=prepare_edit(page,footage,plan,signals);emit('Stage: Editorial refinement')
     grouping=(root/'editorial_strategy_v78.json').exists()
     if grouping and read(root/'editorial_strategy_v78.json')!=dict(schema=1,strategy='bounded_section_groups'):raise ValueError('Invalid editorial strategy')
     # Only opt in before a page's first dispatch; never migrate a pending
@@ -425,7 +447,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
             if not valid_int(adaptive_seconds,60,3600):raise ValueError('Invalid additional footage ceiling')
             summary['adaptive_seconds']=adaptive_seconds
             if not (root/'adaptive_limit.json').exists():write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
-        emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
+        budget.stage='discovery';emit('Stage: Discovery');progress=p.progress(job);summary['discovery']=progress;emit(f'Discovery {progress["reviewed_batches"]}/{progress["total_batches"]} batches')
         consecutive_repairs=0
         while not progress['review_complete'] or (job/'active_discovery_v68.json').exists() or (job/discovery.MARKER).exists():
             if not budget.remaining and not budget.recoverable and not progress['review_complete']:raise Pause('Discovery paused at request cap.')
@@ -443,7 +465,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
             consecutive_repairs=0;summary['discovery']=progress
             after=(progress['reviewed_batches'],budget.used,budget.recoverable,(job/'active_discovery_v68.json').exists(),(job/discovery.MARKER).exists())
             if before==after:raise Pause('Discovery made no progress. Check saved response and request budget.')
-        emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets))
+        budget.stage='planning';emit('Stage: Planning');_,m,packets=p.job_scope(job);ledger=p.v43.ledger(m,p.pairs_for(job,m,packets))
         if adaptive_initial:
             if (root/'media_pages.json').exists() and not (root/'initial_assessment.json').exists():raise ValueError('Missing saved initial assessment')
             assessment=initial.assess(root,m,ledger,session,model,budget)
@@ -475,7 +497,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
             summary['previews']+=process_page(root,i,plan,budget,session,model,signals,local)
         if adaptive_seconds is not None and pages['deferred']:
             summary['adaptive_seconds']=adaptive_seconds
-            emit('Stage: Planning')
+            budget.stage='planning';emit('Stage: Planning')
             if (root/'adaptive_round_strategy.json').exists():
                 if not reuse_admission and read(root/'adaptive_round_strategy.json')!=dict(schema=1,strategy='feedback_between_groups'):raise ValueError('Invalid adaptive round strategy')
                 write(root/'adaptive_limit.json',dict(schema=1,additional_seconds=adaptive_seconds))
@@ -483,6 +505,7 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
                 def process_records(records):
                     for record in records:
                         if record['page'] not in processed:processed[record['page']]=process_page(root,record['page'],record['plan'],budget,session,model,signals,local)
+                    budget.stage='planning'
                     return base_previews+sum(processed.values())
                 rounds.run(root,m,ledger,pages,session,model,budget,adaptive_seconds,summary,process_records,emit,Pause,initial_assessment=assessment if reuse_admission else None,auto_expand=auto_expand)
             else:
@@ -525,10 +548,12 @@ def run(root,vid,budget,session,model,*,max_seconds=540,bundle=None,local=None,a
         # A provider error may occur after some batches were committed in this call.
         try:summary['discovery']=p.progress(job)
         except (ValueError,KeyError,OSError):pass
+        if budget.at_threshold and summary.get('status')=='paused':
+            summary['reason']=f'Reported token pause reached ({budget.run_tokens:,} this run). Resume with a fresh run allowance.'
         summary.update(requests=budget.summary(),publication_ready=False);write(root/'status.json',summary);review_html(root,summary);emit(json.dumps(summary,indent=2,ensure_ascii=False))
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--auto-config',action='store_true',help='Configure analysis from replay duration and expand footage for admitted candidates');ap.add_argument('--allow-text-only',action='store_true',help='Explicit opt-in to lower confidence analysis when visual evidence is missing');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--metadata-recheck',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',help='YouTube URL or replay ZIP');ap.add_argument('--jobs',type=Path,default=ROOT/'Jobs');ap.add_argument('--token-pause',type=int,default=0);ap.add_argument('--run-requests',type=int,default=1);ap.add_argument('--job-requests',type=int,default=16);ap.add_argument('--max-seconds',type=int,default=240);ap.add_argument('--adaptive-initial',action='store_true',help='Evidence-based admission for new jobs');ap.add_argument('--adaptive-seconds',type=int,help='Additional cumulative footage ceiling for deferred leads, 60–3600 seconds');ap.add_argument('--model');ap.add_argument('--local',type=Path);ap.add_argument('--name');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--auto-config',action='store_true',help='Configure analysis from replay duration and expand footage for admitted candidates');ap.add_argument('--allow-text-only',action='store_true',help='Explicit opt-in to lower confidence analysis when visual evidence is missing');ap.add_argument('--saved-account',action='store_true',help=argparse.SUPPRESS);ap.add_argument('--metadata-recheck',help=argparse.SUPPRESS);ap.add_argument('--pause-file',type=Path,help=argparse.SUPPRESS);a=ap.parse_args();session=None
     try:
         if not valid_int(a.run_requests,1,100) or not valid_int(a.job_requests,1,500) or not valid_int(a.max_seconds,60,3600) or (a.adaptive_seconds is not None and not valid_int(a.adaptive_seconds,60,3600)):raise ValueError('Invalid budget')
         bundle=Path(a.source).resolve() if a.source.lower().endswith('.zip') else None;vid=archive_info(bundle)['video_id'] if bundle else yt.video_id(a.source)
@@ -544,7 +569,7 @@ def main():
                 a.run_requests,a.job_requests,a.max_seconds=cfg['requests'],cfg['total'],cfg['seconds']
                 a.adaptive_seconds=read(root/'adaptive_limit.json')['additional_seconds'] if (root/'adaptive_limit.json').exists() else cfg['adaptive_seconds']
                 emit(f'Automatic analysis: {a.run_requests} requests/run, {a.job_requests} requests/job; initial {a.max_seconds}s, adaptive starts at {a.adaptive_seconds}s. Expand only for admitted leads; no clip quota.')
-            budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file)
+            budget=RequestBudget(root/'requests',a.run_requests,a.job_requests,stop_path=a.pause_file,token_limit=a.token_pause)
             if budget.paused or (not budget.remaining and not budget.recoverable and not (root/'settings.json').exists()):raise Pause('Job request cap reached or pause requested; no sign-in.')
             emit(f'At most {budget.remaining} cloud attempts this run. Actual plan usage varies. No paid API fallback. Keep extra credit use disabled in ChatGPT Settings > Usage.\nOnly analyze authorized media; text and still frames will be sent to OpenAI.')
             if input('Use your ChatGPT plan? Type YES: ')!='YES':return 0
