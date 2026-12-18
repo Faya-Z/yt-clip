@@ -10,7 +10,7 @@ import streamcut_vault_context as vault
 
 def check():
     suite = unittest.defaultTestLoader.loadTestsFromNames(
-        ['test_vault_context', 'test_vault_pipeline'])
+        ['test_vault_context', 'test_vault_pipeline', 'test_streamcut_styles'])
     if not unittest.TextTestRunner().run(suite).wasSuccessful():
         raise SystemExit('Offline checks failed. Preview stopped.')
     notes = vault.configured_notes()
