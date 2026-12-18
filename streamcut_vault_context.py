@@ -11,7 +11,13 @@ STYLES = ("Physical challenges", "Character comedy", "Game stakes",
 def load_context(vault, creator=None, style=None, budget=12000):
     """Return bounded named notes and diagnostics; never infer permissions."""
     base = Path(vault).resolve(strict=True)
-    root = base / "Projects" / "StreamCut"
+    project = Path("Projects") / "StreamCut"
+    root = base / project
+    # The distributed ZIP has a single AI-Vault wrapper directory.
+    if not root.exists() and not (base / "Start Here.md").exists():
+        nested = base / "AI-Vault" / project
+        if nested.is_dir():
+            root = nested
     if root.resolve() != root:
         raise ValueError("Linked project directory")
     budget = max(0, min(int(budget), 24000))
@@ -24,9 +30,9 @@ def load_context(vault, creator=None, style=None, budget=12000):
     for name in paths:
         path = root / name
         try:
-            resolved = path.resolve()
+            resolved = path.resolve(strict=True)
             if resolved != path or not resolved.is_file() or resolved.stat().st_nlink != 1:
-                raise ValueError("Outside project")
+                raise ValueError("linked or non-regular file")
             with resolved.open("r", encoding="utf-8-sig") as handle:
                 content = handle.read(budget + 1)
             if len(content) > budget:
@@ -34,9 +40,9 @@ def load_context(vault, creator=None, style=None, budget=12000):
                 continue
             notes.append({"name": name, "text": content})
             budget -= len(content)
-        except (OSError, UnicodeError, ValueError, RuntimeError):
-            missing.append(name)
-    return {"notes": notes, "missing": missing,
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+            missing.append(f"{name} ({exc})")
+    return {"directory": str(root), "notes": notes, "missing": missing,
             "creator": creator if creator in CREATORS else None,
             "style": style if style in STYLES else None}
 
@@ -67,7 +73,11 @@ def render(notes):
 
 if __name__ == "__main__":
     import sys
-    result = load_context(sys.argv[1], budget=4000)
+    try:
+        result = load_context(sys.argv[1], budget=4000)
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(f"Cannot open vault {sys.argv[1]} ({exc})")
+    print("StreamCut notes folder:", result["directory"])
     for note in result["notes"]:
         print("Included:", note["name"], len(note["text"]), "characters")
     for issue in result["missing"]:
