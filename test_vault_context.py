@@ -69,6 +69,14 @@ class VaultTests(unittest.TestCase):
         os.environ['STREAMCUT_SHARE_EDITORIAL_VAULT'] = str(self.base / 'absent')
         self.assertEqual(vault.configured_notes(), [])
 
+    def test_zip_wrapper(self):
+        inner = self.base / 'AI-Vault'
+        inner.mkdir()
+        (self.base / 'Projects').rename(inner / 'Projects')
+        self.assertEqual(len(vault.configured_notes()), 2)
+        self.project.mkdir(parents=True)
+        self.assertEqual(vault.configured_notes(), [])
+
     def test_invalid_snapshot(self):
         with self.assertRaises(ValueError):
             vault.render([dict(name='Current State.md', text='private')])
@@ -76,3 +84,4 @@ class VaultTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
