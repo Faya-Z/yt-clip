@@ -36,7 +36,9 @@ def guide():
             'Never assume identity or eligibility. Keep continuous cuts and existing constraints. '
             'For mixed creators use the exchange itself. Possible focal points: '
             + '; '.join(name + ': ' + hint for name, hint in PROFILES.values())
-            + '. Timing by event: ' + '; '.join(name + ': ' + hint for name, _, hint, _ in STYLES)
+            + '. Anchor payoff to the actual reveal, never an estimated future reaction. '
+            'If a visible reaction follows, describe it in the event anchor and keep enough of it to land. '
+            'Do not extend weak footage or force an opener. Timing by event: ' + '; '.join(name + ': ' + hint for name, _, hint, _ in STYLES)
             + '.\n')
 
 
