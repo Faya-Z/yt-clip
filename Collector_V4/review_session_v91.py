@@ -1,26 +1,46 @@
 """One short-lived metadata cache per job process. Never cache media or write URLs."""
 from contextlib import contextmanager
 from pathlib import Path
-import os,subprocess,sys,time
+import os,subprocess,sys,time,re
+from urllib.parse import parse_qs,urlsplit
+
+def reuse_seconds(selected,now):
+    # Only extend when both selected tracks provide an explicit expiry.
+    limit=1800 if len(selected)==2 else 300
+    for fmt in selected:
+        parts=urlsplit(fmt.get('url',''))
+        values=parse_qs(parts.query).get('expire',[])+re.findall(r'/expire/([0-9]+)(?=/|$)',parts.path)
+        expiries=[int(v) for v in values if re.fullmatch('[0-9]{1,12}',v)]
+        limit=min(limit,min(expiries)-now-120 if expiries else 300)
+    return max(0,limit)
+
 
 class Metadata:
-    def __init__(self,clock=time.monotonic):
+    def __init__(self,clock=time.monotonic,wall=time.time):
+        self.wall=wall
         self.clock=clock
         self.entry=None
 
     def get(self,plan,fetch):
-        key=(plan['video_id'],plan['duration'])
+        key=(plan['video_id'],plan['duration'],plan.get('language'))
         if self.entry:
             prior,created,info=self.entry
-            if prior==key and 0<=self.clock()-created<300:
+            if prior==key and 0<=self.clock()-created<self.ttl and self.wall()<self.deadline:
                 print('Reusing validated replay metadata for this page.',flush=True)
                 return info
         self.entry=None
         created=self.clock()
         info=fetch()
+        self.ttl=300
+        self.deadline=self.wall()+300
         self.entry=key,created,info
         return info
 
+
+    def selected(self,formats):
+        now=self.wall()
+        self.ttl=reuse_seconds(formats,now)
+        self.deadline=now+self.ttl
 
 class ReviewWorker:
     def __init__(self):
