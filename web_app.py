@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 import job_runner as runner
+import replay_recovery_v91 as recovery
 import account_store
 import storage_v65 as storage
 import review_v73 as human
@@ -201,8 +202,12 @@ class Controller:
                 if model and model!=settings.get('model'):raise UserError('Resume using the saved model.')
                 model=settings.get('model') or model
             if self.auth_action or self.account_status()['status']!='connected':raise UserError('Connect ChatGPT in the account panel before starting analysis.')
+            hit=None if source.lower().endswith('.zip') else recovery.candidate(dest)
+            if hit and data.get('recheck')!=hit[0]:
+                return dict(recheck=hit[0],job_id=jid)
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
             args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
+            if hit:args+=['--metadata-recheck',hit[0]]
             if not settings:args+=['--adaptive-initial']
             if auto:args+=['--auto-config']
             if additional:args+=['--adaptive-seconds',str(additional)]
