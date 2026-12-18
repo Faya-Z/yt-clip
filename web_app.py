@@ -19,6 +19,8 @@ import release_safety_v84 as release_safety
 import bulk_recovery_v84 as bulk_recovery
 import rejection_v85 as rejection
 import delete_clip_v90 as deletion
+import publication_v91 as posted
+import reaction_v91 as reaction
 import job_cleanup_v90 as cleanup
 import tiktok_post_v90 as tiktok_post
 import export_progress_v81 as export_progress
@@ -436,12 +438,15 @@ class Controller:
             if self.auth_action or self.run and self.run['running']:raise UserError('Wait for the current operation.')
             if not workflow.authorized(self.root) and data.get('consent') is not True:raise UserError('Authorize selected HD retrieval first.')
             if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
-            pairs=[];prepared=[]
+            pairs=[];prepared=[];posts=posted.history(self.root,jid[:11])
             with runner.locked(job):
                 for item in items:
                     if not isinstance(item,dict) or not isinstance(item.get('review'),dict):raise UserError('Invalid selected review.')
                     page,cid=item.get('page'),item.get('clip_id')
                     if not isinstance(page,str) or not PAGE.fullmatch(page) or not isinstance(cid,str) or not CLIP.fullmatch(cid+'.mp4') or (page,cid) in pairs:raise UserError('Invalid or duplicate selected clip.')
+                    review=item['review']
+                    if all(type(review.get(k)) is int for k in ('start_ms','end_ms')) and posted.match(posts,'/'.join((jid,page,cid)),review['start_ms'],review['end_ms']):
+                        raise UserError('Already posted or overlapping a posted clip. Export individually to override.')
                     pairs.append((page,cid));prepared.append(human.build_review(job,page,cid,item['review']|{'status':'approved'}))
                 # No writes until all choices validate. Each write is atomic; not a cross-file transaction.
                 for path,value in prepared:human.cloud.atomic_json(path,value)
@@ -611,6 +616,7 @@ class Controller:
         attempts=len(request_files)
         manifests=[]
         if details:
+            posts=posted.history(self.root,jid[:11])
             self.post_trends.kick();post_ranks,post_source=self.post_trends.snapshot()
         for mf in sorted(p.glob('page_*/previews/manifest.json')):
             pg=mf.parent.parent.name
@@ -627,7 +633,10 @@ class Controller:
                 row=dict(page=pg,file=filename,title=c.get('title',c.get('clip_id')),start=c['start'],end=c['end'],captions=c.get('captions',[]),media=c.get('media',{}),url=f'/media/{jid}/{pg}/{filename}',exports=self.exports(p,pg,filename) if details else [],framing=c.get('framing'),subtitle_tracks=subtitles.available(mf,filename[:-4]) if details else [])
                 if details:row.update(post_tags=tiktok_post.post_tags(c,post_ranks),post_tag_source=post_source,post_description=tiktok_post.clean_description(c.get('post_description')))
                 if details and human.SHA.fullmatch(c.get('sha256','')):
-                    row.update(human.state(mf.parent.parent,c));
+                    row.update(human.state(mf.parent.parent,c))
+                    saved=row['review'] or human.identity(c)
+                    row['posted']=posted.match(posts,'/'.join((jid,pg,c['clip_id'])),saved['start_ms'],saved['end_ms'])
+                    row['reaction']=reaction.suggestion(c)
                     try:row['regenerated_captions']=regen.load(mf.parent.parent,c)
                     except (OSError,ValueError,KeyError,TypeError):row['regenerated_captions']=[]
                     row['internal_skips']=c.get('internal_skips',[]);row['editorial_version']=c.get('editorial_version');row['feedback']=feedback.load(mf.parent.parent,c);row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
@@ -777,6 +786,15 @@ def create_app(controller,host,token):
     def account(action:str):
         if action not in ('connect','check','disconnect'):raise HTTPException(404)
         return controller.account_action(action)
+    @app.get('/api/publications')
+    def publications():
+        with controller.lock:return posted.summary(controller.root)
+    @app.post('/api/publications/forget')
+    def forget_publication(data:dict):
+        with controller.lock:
+            try:posted.forget(controller.root,data.get('video'),data.get('key'))
+            except (ValueError,TypeError,OSError):raise UserError('Could not remove this local record.') from None
+            return dict(ok=True)
     @app.get('/api/jobs/{jid}')
     def job(jid:str):return controller.saved(jid)
     @app.post('/api/start')
@@ -801,6 +819,14 @@ def create_app(controller,host,token):
         except UserError:raise
         except ValueError as exc:raise UserError(str(exc)) from None
         except (KeyError,OSError,TypeError):raise UserError('Could not save review; check the clip and retained footage.') from None
+    @app.post('/api/jobs/{jid}/review/{page}/{cid}/posted')
+    def mark_posted(jid:str,page:str,cid:str,data:dict):
+        with controller.lock:
+            job=controller.path(jid)
+            try:
+                posted.mark(controller.root,job,page,cid,data.get('posted'))
+                return dict(ok=True)
+            except (ValueError,OSError,KeyError,TypeError) as exc:raise UserError(str(exc)[:180]) from None
     @app.post('/api/jobs/{jid}/review/{page}/{cid}/delete')
     def delete_clip(jid:str,page:str,cid:str,data:dict):
         if data.get('delete') is not True:raise UserError('Explicit deletion required.')
