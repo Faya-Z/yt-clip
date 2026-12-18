@@ -172,7 +172,11 @@ def review(job,session,model,max_requests,*,request):
             # Repair the first unfinished original batch alone after a rejection.
             # Otherwise use at most two, not the previous three-batch request.
             repair=bool(latest_rejected(request)) or partial_path(job,remaining[0][1]).exists()
-            group=remaining[:1 if repair else MAX_GROUP]
+            # Rebuild only unfinished work on explicit resume after a lost response.
+            last=request.entries[-1] if request.entries else {}
+            interrupted=last.get('status') in ('failed','interrupted','submitted')
+            if interrupted:print('Resuming discovery with one smaller batch.',flush=True)
+            group=remaining[:1 if repair or interrupted else MAX_GROUP]
             def wanted(g):return [b['id'] for _,q in g for b in q['blocks'] if b['id'] not in saved(job,m,q,model)]
             ids=wanted(group)
             if not ids:raise ValueError('Invalid active discovery group')
