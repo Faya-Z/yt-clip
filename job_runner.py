@@ -287,7 +287,10 @@ def prepare_source(root,vid,bundle=None,*,allow_text_only=False):
                 m=archive_info(f)
                 if m['video_id']==vid and m['status'] in ('complete','partial') and any(r['usable'] for r in m['inputs'].values()):found.append((f,m))
             except (OSError,ValueError,KeyError,zipfile.BadZipFile):continue
-        if not found:raise Pause('No usable replay evidence. Collection diagnostics retained.')
+        if not found:
+            from Collector_V4.collect import saved_failure
+            reason=saved_failure(out/vid,vid)
+            raise Pause(reason or 'No usable replay evidence. Collection diagnostics retained.')
         f,m=max(found,key=lambda pair:(sum(r['usable'] for r in pair[1]['inputs'].values()),pair[1]['status']=='complete',pair[0].stat().st_mtime_ns))
         if not allow_text_only and not m.get('inputs',{}).get('visuals',{}).get('usable'):
             raise Pause('No usable storyboard images. Collection retained; no AI requests sent. Recover visual evidence before analysing.')
