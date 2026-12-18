@@ -109,13 +109,26 @@ def render(source,target,work,choice,sub,media,clock,res,*,callback=None,cancel=
             x0,y0,x1,y1=image.getchannel('A').getbbox();x0-=x0%2;y0-=y0%2;x1=min(w,x1+x1%2);y1=min(h,y1+y1%2)
             image.crop((x0,y0,x1,y1)).save(work/'headline-crop.png')
         cmd+=['-i',str(work/'headline-crop.png')]
+    if choice.get('reaction_ms'):
+        # Seek a second decoder directly to the reaction to bound frame buffering.
+        from reaction_v91 import LENGTH
+        idx=2 if overlay else 1
+        at=(choice['reaction_ms']-clock)/1000
+        cmd+=['-ss',f'{at:.3f}','-t',str(LENGTH/1000),'-threads',str(n),'-i',str(source)]
+        graph.append(f'[{idx}:v]setpts=PTS-STARTPTS[opening]')
+        inputs.append('[opening]')
+        if audio:
+            graph.append(f'[{idx}:a]asetpts=PTS-STARTPTS[opening_a]')
+            inputs.append('[opening_a]')
+        duration+=LENGTH/1000
     for i,(x,y) in enumerate(kept):
         start,end=(x-clock)/1000,(y-clock)/1000
         if start<-.001:raise ValueError('Edit precedes retained source')
         graph.append(f'[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{i}]');inputs.append(f'[v{i}]')
         if audio:graph.append(f'[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{i}]');inputs.append(f'[a{i}]')
-    if len(kept)>1:
-        graph.append(''.join(inputs)+f'concat=n={len(kept)}:v=1:a={int(audio)}[joined]'+('[sound]' if audio else ''))
+    count=len(kept)+int(bool(choice.get('reaction_ms')))
+    if count>1:
+        graph.append(''.join(inputs)+f'concat=n={count}:v=1:a={int(audio)}[joined]'+('[sound]' if audio else ''))
     else:
         graph.append('[v0]null[joined]')
         if audio:graph.append('[a0]anull[sound]')
@@ -129,3 +142,4 @@ def render(source,target,work,choice,sub,media,clock,res,*,callback=None,cancel=
     cmd+=['-c:v','libx264','-threads',str(n),'-preset','veryfast','-crf','18' if res>360 else '19','-pix_fmt','yuv420p','-t',f'{duration:.3f}','-movflags','+faststart','-map_metadata','-1',str(target)]
     progress.run_ffmpeg(cmd,cwd=work,duration=duration,callback=callback,cancel=cancel,timeout=900 if res>360 else 240)
     return dict(layout=g,overlay=overlay,subtitle_font=subtitle_font()[1],duration=duration,skips=rows,encoding={'codec':'libx264','preset':'veryfast','crf':18 if res>360 else 19,'threads':n,'source_fps_preserved':True})
+
