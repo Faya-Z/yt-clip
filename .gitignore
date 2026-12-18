@@ -177,3 +177,14 @@
 
 !/hd_session_v90.py
 !/test_export_queue_rc10.py
+
+!/publication_v91.py
+!/reaction_v91.py
+!/streamcut_styles.py
+!/streamcut_vault_context.py
+!/vault_preflight.py
+!/test_release_v91.py
+!/test_streamcut_styles.py
+!/test_vault_context.py
+!/test_vault_pipeline.py
+!/Start_Vault_Preview.bat
