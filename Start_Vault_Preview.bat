@@ -10,6 +10,7 @@ if errorlevel 1 (
   exit /b 1
 )
 echo New job snapshots save the included notes locally and send them with cloud editorial requests.
+echo Up to four labelled caption examples may include archived ratings. Feedback comments stay local.
 echo Up to 4000 characters per request. Existing snapshots keep their saved notes on resume.
 choice /C YN /M "Allow this for this session and launch the development build"
 if not "%errorlevel%"=="1" exit /b 0
