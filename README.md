@@ -1,10 +1,21 @@
-# StreamCut V9.0 RC10 — queued HD exports and playlist reuse
+# StreamCut V9.1 preview
+
+Extract this branch to a separate Windows folder. Leave RC10 intact. With Python 3.14, Git (for updates only), FFmpeg and FFprobe available, run Start_Vault_Preview.bat. The default vault is Documents/AI-Vault-v1. Drag a different vault folder onto the launcher if necessary. Allow the local dependency installation if needed. The sidebar should show V9.1 PREVIEW. This source ZIP has no Git update channel or saved jobs.
+
+The launcher names the included notes and asks before sharing up to 4,000 characters from Editorial Rules.md and Feedback.md under Projects/StreamCut. New editorial snapshots can also include creator and timing guidance and up to four explicitly rated example pairs or groups, including archived ratings. Resuming a job uses its frozen snapshot, even without the vault. Launch_StreamCut_Local.bat without the sharing variable skips vault input for new snapshots.
+
+- Review the **Reaction first** checkbox for eligible cuts. A suggested opening repeats 1.5 seconds just after the estimated payoff, then plays the entire continuous cut. It is automatically enabled only for selected new proposals with reaction cues. Disable it for spoilers, internal skips or source cuts over 98.5 seconds.
+- **Mark posted** on an approved clip records the saved interval locally. Do this before Delete if you want duplicate warnings. Delete alone does not mark a post. Publication history keeps replay IDs, clip keys, dates and times in Job_Feedback/Published. Remove record forgets the local entry. Nothing is published automatically.
+- Overlap warnings use the same replay ID and at least 80% overlap of the longer interval. Posted matches are excluded from bulk export. Individual export can override. Different uploads of the same footage are not matched.
+- Offline tests from the installed environment: python -m unittest test_vault_context test_vault_pipeline test_streamcut_styles test_release_v91. The last suite renders synthetic media with FFmpeg. No cloud analysis required.
+
+## RC10 baseline and release history
 
 StreamCut converts authorized YouTube replays into selected, reviewed short-form videos. It runs locally in Windows and uses the connected ChatGPT plan for editorial analysis only. No paid API fallback or automatic publishing.
 
 ## Start and use
 
-1. Install the V9.0 RC9 Windows release kit into the existing Git-enabled installation with the server stopped. Use `Start_StreamCut.bat` to launch. Confirm the sidebar says V9.0 RC10.
+1. For an existing RC10 release checkout use Start_StreamCut.bat. For this preview use the instructions above.
 2. Workspace: paste an authorized replay URL, confirm permission and start analysis. Automatic analysis settings are enabled by default; the duration and discovery batch count determine initial limits, with additional footage expanded only for admitted leads. Chat replay is off. Keep additional purchased credits disabled. Use the existing connected account and saved model settings.
 3. Clip review: watch a clip, choose one of its five headlines in the dropdown, and adjust the start/end only if needed. Regenerate captions is optional, explicitly confirmed, and uses one request from the job's saved cap. Original options remain available. Use the ratings to report actual feedback; regeneration does not prove quality.
 4. Approve & export: 1080p by default, selected HD source interval only. Approve multiple clips using Select clips. Completed files are verified, then saved as short lowercase underscore-separated names in Downloads/StreamCut (or your configured folder). Older copies stay unchanged. If a copy fails, the verified job archive stays available; retry from Exports or Resume unfinished exports. Unchanged exports are reused. Progress is visible during the operation.
