@@ -23,9 +23,12 @@ REQ = ['yt-dlp[default]==2026.12.12', 'deno==2.9.9']
 def classify(message):
     s = str(message).lower()
     for category, phrases in [
+        ('replay_processing', ('wait for the stream to finish',)),
+        ('missing_duration', ('no usable duration was found',)),
+        ('invalid_metadata', ('could not read this single youtube video',)),
         ('certificate', ('certificate verify failed','certificate_verify_failed')),
         ('network_or_dns', ('getaddrinfo', 'name resolution', 'resolve host', 'name or service not known', 'connection refused', 'network is unreachable')),
-        ('access_restricted', ('sign in', 'not a bot', 'captcha', 'private video', 'members-only', 'age-restricted', 'login required')),
+        ('access_restricted', ('provider access restricted', 'this replay is restricted', 'sign in', 'not a bot', 'captcha', 'private video', 'members-only', 'age-restricted', 'login required')),
         ('rate_limited', ('429', 'too many requests')),
         ('http_forbidden', ('403', 'forbidden')),
         ('javascript_runtime', ('javascript runtime', 'challenge solving', 'js challenge', 'deno', 'ejs')),
@@ -38,6 +41,43 @@ def classify(message):
         if any(p in s for p in phrases):
             return category
     return 'other'
+
+
+MESSAGES = {
+    'access_restricted': 'YouTube access warning. Collection stopped before further requests. Choose another authorised public replay.',
+    'rate_limited': 'YouTube rate limit reported. Stop collection and wait.',
+    'http_forbidden': 'YouTube refused access. Choose another authorised public replay.',
+    'replay_processing': 'The stream is live, upcoming or still processing.',
+    'missing_duration': 'YouTube returned no usable replay duration.',
+    'invalid_metadata': 'YouTube returned incomplete or mismatched replay metadata.',
+    'unavailable': 'The requested YouTube resource was unavailable.',
+    'format': 'No usable format was reported.',
+}
+
+
+def failure_category(category, events):
+    if not isinstance(events, dict):
+        return category
+    for reason in ('rate_limited','http_forbidden','access_restricted'):
+        if any(events.get(prefix+reason) for prefix in ('warning:', 'error:')):
+            return reason
+    return category
+
+
+def saved_failure(folder, vid):
+    try:
+        file = folder / f'StreamCut_Signals_{vid}_diagnostic.zip'
+        if file.is_symlink() or not file.is_file():
+            return None
+        with zipfile.ZipFile(file) as z:
+            if z.getinfo('diagnostics.json').file_size > 65536:
+                return None
+            d = json.loads(z.read('diagnostics.json'))
+        if not isinstance(d,dict) or d.get('video_id') != vid or d.get('status') != 'failed' or d.get('stage') != 'metadata':
+            return None
+        return MESSAGES.get(failure_category(d.get('error_category'),d.get('provider_events')))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile):
+        return None
 
 
 class Logger:
@@ -229,8 +269,13 @@ def collect(url, lang, out, *, skip_chat=False, refresh=False, refresh_captions=
     except KeyboardInterrupt:
         diag['status']='partial' if signals else 'failed';diag['error_category']='interrupted'
     except Exception as exc:
-        diag['error_category'] = classify(exc);diag['error_type'] = type(exc).__name__
-        print('Collection stopped: ' + diag['error_category'], flush=True)
+        category = classify(exc)
+        if diag['stage']=='metadata':
+            diag['metadata_reason'] = category
+            category = failure_category(category, log.events)
+        diag['error_category'] = category
+        diag['error_type'] = type(exc).__name__
+        print('Collection stopped: ' + MESSAGES.get(category, category), flush=True)
     diag['provider_events'] = dict(log.events)
     suffix = '' if diag['status']=='success' else '_partial' if signals is not None else '_diagnostic'
     # Never overwrite a previous successful full collection with partial results.
