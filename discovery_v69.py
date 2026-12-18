@@ -57,14 +57,70 @@ def saved(job,m,q,model):
     return out
 
 
-def content_for(job,state,m,group,ids):
+EFFICIENT=PROMPT+"""
+For this packet only, line_ids and frame_ids are lists of inclusive [first,last] ranges. Cite individual integer IDs within them. A track with same_as uses that track's identical lines. Use brief specific reject reasons (about 5–10 words).
+"""
+
+def ranges(ids):
+    out=[]
+    for ref in sorted(set(ids)):
+        if out and ref==out[-1][1]+1:out[-1][1]=ref
+        else:out.append([ref,ref])
+    return out
+
+def efficient_text(compact):
+    blocks=[dict(b,line_ids={k:ranges(v) for k,v in b['line_ids'].items()},
+                 frame_ids=ranges(b['frame_ids'])) for b in compact['blocks']]
+    tracks=compact['tracks'].copy()
+    if 'alternative' in tracks and tracks['alternative']==tracks.get('primary'):
+        tracks['alternative']=dict(same_as='primary',fragmented=tracks['primary']['fragmented'])
+    return dict(compact,blocks=blocks,tracks=tracks)
+
+def repack(job,state,group,packet):
+    # Only the V4.6 24-tile layout. Verify the original files first.
+    import base64,io
+    from PIL import Image,ImageDraw
+    wanted={r[0] for r in packet['frames']}
+    tiles={}
+    for row,q in group:
+        images=p.content_for(job,row,q,state)[1:]
+        if len(images)!=(len(q['frames'])+23)//24:return None
+        for n,image in enumerate(images):
+            refs=q['frames'][24*n:24*n+24]
+            cols=min(4,len(refs))
+            with Image.open(io.BytesIO(base64.b64decode(image['image_url'].split(',',1)[1]))) as im:
+                if im.size!=(240*cols,165*((len(refs)+cols-1)//cols)):return None
+                for j,(ref,*_) in enumerate(refs):
+                    if ref not in wanted or ref in tiles:continue
+                    x,y=j%cols*240,j//cols*165
+                    tiles[ref]=im.crop((x,y,x+240,y+145)).resize((192,116),Image.Resampling.LANCZOS)
+    if wanted!=tiles.keys():raise ValueError('Incomplete discovery images')
+    result=[]
+    for i in range(0,len(packet['frames']),24):
+        rows=packet['frames'][i:i+24]
+        cols=min(4,len(rows))
+        sheet=Image.new('RGB',(192*cols,136*((len(rows)+cols-1)//cols)),(20,20,20))
+        draw=ImageDraw.Draw(sheet)
+        for j,(ref,t,*_) in enumerate(rows):
+            x,y=j%cols*192,j//cols*136
+            sheet.paste(tiles[ref],(x,y))
+            draw.text((x+3,y+119),f'frame {ref} | ~{int(t)//3600}:{int(t)//60%60:02}:{int(t)%60:02}',fill='white')
+        raw=io.BytesIO()
+        sheet.save(raw,format='JPEG',quality=90)
+        result.append(dict(type='input_image',image_url='data:image/jpeg;base64,'+base64.b64encode(raw.getvalue()).decode('ascii')))
+    return result
+
+def content_for(job,state,m,group,ids,efficient=False):
     all_blocks=[b for _,q in group for b in q['blocks']];by_id={b['id']:b for b in all_blocks}
     if not ids or len(ids)!=len(set(ids)) or any(i not in by_id for i in ids):raise ValueError('Invalid active discovery group')
     packet=p.v43.packet(m,[by_id[i] for i in ids]);compact=old.compact(packet)
+    if efficient:compact=efficient_text(compact)
     text=json.dumps(dict(expected_block_ids=ids,**compact),ensure_ascii=False,separators=(',',':'))
     # Reuse the original validated contact sheets, including neighbouring context.
     # For partial repairs, send text for only the missing blocks.
-    _,parts=old.content_for(job,state,m,group);parts[0]=dict(type='input_text',text=text)
+    images=repack(job,state,group,packet) if efficient else None
+    if images is None:images=old.content_for(job,state,m,group)[1][1:]
+    parts=[dict(type='input_text',text=text),*images]
     if len(json.dumps(parts).encode())>p.MAX_PACKET:raise ValueError('Oversized grouped evidence request')
     return packet,parts
 
@@ -158,7 +214,10 @@ def review(job,session,model,max_requests,*,request):
         if marker.exists():
             rec=p.load(marker);batches=rec.get('batches');ids=rec.get('blocks')
             if rec.get('schema')!=1 or rec.get('package_id')!=m['package_id'] or not isinstance(batches,list) or not 1<=len(batches)<=MAX_GROUP or any(not isinstance(i,str) or i not in by_id for i in batches) or len(batches)!=len(set(batches)) or not isinstance(ids,list) or any(not isinstance(i,str) for i in ids):raise ValueError('Invalid active discovery group')
-            group=[by_id[i] for i in batches];packet,parts=content_for(job,state,m,group,ids)
+            group=[by_id[i] for i in batches]
+            efficient=rec.get('compact_version')==1
+            if efficient:prompt=EFFICIENT
+            packet,parts=content_for(job,state,m,group,ids,efficient)
             if request.has_pending(model,parts,V76_PROMPT):prompt=V76_PROMPT
             elif request.has_pending(model,parts,V78_PROMPT):prompt=V78_PROMPT
             elif request.has_pending(model,parts,V79_PROMPT):prompt=V79_PROMPT
@@ -167,6 +226,7 @@ def review(job,session,model,max_requests,*,request):
                 if request.recoverable:raise cloud.CloudError('Saved discovery response cannot be matched. No new request sent.')
                 marker.unlink();return p.progress(job)
         else:
+            prompt=EFFICIENT
             if not remaining:break
             if not request.remaining:break
             # Repair the first unfinished original batch alone after a rejection.
@@ -180,10 +240,10 @@ def review(job,session,model,max_requests,*,request):
             def wanted(g):return [b['id'] for _,q in g for b in q['blocks'] if b['id'] not in saved(job,m,q,model)]
             ids=wanted(group)
             if not ids:raise ValueError('Invalid active discovery group')
-            packet,parts=content_for(job,state,m,group,ids)
+            packet,parts=content_for(job,state,m,group,ids,True)
             if len(group)>1 and (len(parts[0]['text'].encode())>MAX_TEXT or len(parts)-1>old.MAX_IMAGES):
-                group=group[:1];ids=wanted(group);packet,parts=content_for(job,state,m,group,ids)
-            cloud.atomic_json(marker,dict(schema=1,package_id=m['package_id'],batches=[q['batch_id'] for _,q in group],blocks=ids))
+                group=group[:1];ids=wanted(group);packet,parts=content_for(job,state,m,group,ids,True)
+            cloud.atomic_json(marker,dict(schema=1,compact_version=1,package_id=m['package_id'],batches=[q['batch_id'] for _,q in group],blocks=ids))
         print(f'Discovery request: {len(group)} original batches, {len(ids)} required blocks, {len(parts)-1} contact sheets, {len(parts[0]["text"].encode())} text bytes.',flush=True)
         try:request.editorial(session,model,parts,prompt,lambda raw:commit(job,m,group,packet,raw,model))
         finally:
