@@ -28,9 +28,9 @@ def classify(message):
         ('invalid_metadata', ('could not read this single youtube video',)),
         ('certificate', ('certificate verify failed','certificate_verify_failed')),
         ('network_or_dns', ('getaddrinfo', 'name resolution', 'resolve host', 'name or service not known', 'connection refused', 'network is unreachable')),
-        ('access_restricted', ('provider access restricted', 'this replay is restricted', 'sign in', 'not a bot', 'captcha', 'private video', 'members-only', 'age-restricted', 'login required')),
+        ('access_restricted', ('provider_access_refused','members only','age restricted','confirm your age','join this channel','not available in your country','video is private','provider access restricted', 'this replay is restricted', 'sign in', 'not a bot', 'captcha', 'private video', 'members-only', 'age-restricted', 'login required')),
         ('rate_limited', ('429', 'too many requests')),
-        ('http_forbidden', ('403', 'forbidden')),
+        ('http_forbidden', ('http error 401','403', 'forbidden')),
         ('javascript_runtime', ('javascript runtime', 'challenge solving', 'js challenge', 'deno', 'ejs')),
         ('timeout', ('timed out', 'timeout')),
         ('unavailable', ('unavailable', 'not available', 'not found', '404')),
@@ -80,15 +80,43 @@ def saved_failure(folder, vid):
         return None
 
 
+def access_hint(message):
+    text=str(message).lower().replace('’',"'")
+    for key,terms in (
+        ('bot_check',('not a bot','captcha','confirm you are human')),
+        ('age_check',('age-restricted','age restricted','confirm your age')),
+        ('membership',('members-only','members only','join this channel')),
+        ('private',('private video','video is private')),
+        ('region',('not available in your country','geo-restricted')),
+        ('sign_in',('sign in','login required')),
+        ('processing',('still processing','being processed','wait for the stream to finish')),
+        ('rate_limit',('http error 429','too many requests')),
+        ('forbidden',('http error 401','http error 403'))):
+        if any(x in text for x in terms):return key
+    return None
+
+
+def record_failure(log,exc,diag):
+    hint=access_hint(exc)
+    if hint:log.hints.add(hint)
+    diag['provider_events']=dict(log.events)
+    diag['provider_hints']=sorted(log.hints)
+    diag['metadata_reason']=failure_category(classify(exc),log.events)
+    print('Metadata check:',', '.join(diag['provider_hints']) or diag['metadata_reason'],flush=True)
+
+
 class Logger:
     # Never persist raw provider messages: they may contain signed URLs.
     def __init__(self):
         self.events = Counter()
+        self.hints = set()
     def debug(self, msg):
         pass
     def warning(self, msg):
+        if hint:=access_hint(msg):self.hints.add(hint)
         self.events['warning:' + classify(msg)] += 1
     def error(self, msg):
+        if hint:=access_hint(msg):self.hints.add(hint)
         self.events['error:' + classify(msg)] += 1
 
 
@@ -271,6 +299,7 @@ def collect(url, lang, out, *, skip_chat=False, refresh=False, refresh_captions=
     except Exception as exc:
         category = classify(exc)
         if diag['stage']=='metadata':
+            record_failure(log,exc,diag)
             diag['metadata_reason'] = category
             category = failure_category(category, log.events)
         diag['error_category'] = category
