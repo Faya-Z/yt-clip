@@ -273,14 +273,14 @@ class Controller:
             try:
                 with runner.locked(job):
                     destinations=[]
-                    if self.run and self.run.get('job_id')==jid:
+                    if self.run and (self.run.get('job_id')==jid or jid in self.run.get('bulk_jobs',[])):
                         for row in [self.run,*self.run.get('bulk_results',[])]:
-                            if (row.get('page'),row.get('clip_id'))==(page,cid) and row.get('download_path'):destinations.append(Path(row['download_path']).parent)
+                            if (row.get('job_id',self.run['job_id']),row.get('page'),row.get('clip_id'))==(jid,page,cid) and row.get('download_path'):destinations.append(Path(row['download_path']).parent)
                     result=deletion.start(self.root,job,page,cid,destinations)
             except runner.Pause:raise UserError('Job is already running.') from None
-            if self.run and self.run.get('job_id')==jid:
-                if (self.run.get('page'),self.run.get('clip_id'))==(page,cid):self.run=None
-                elif self.run.get('bulk_results'):self.run['bulk_results']=[x for x in self.run['bulk_results'] if (x.get('page'),x.get('clip_id'))!=(page,cid)]
+            if self.run and (self.run.get('job_id')==jid or jid in self.run.get('bulk_jobs',[])):
+                if (self.run.get('job_id'),self.run.get('page'),self.run.get('clip_id'))==(jid,page,cid):self.run=None
+                elif self.run.get('bulk_results'):self.run['bulk_results']=[x for x in self.run['bulk_results'] if (x.get('job_id',self.run['job_id']),x.get('page'),x.get('clip_id'))!=(jid,page,cid)]
             self.last_empty_cleanup=None
             self.auto_clean_empty_jobs()
             return result
@@ -379,7 +379,7 @@ class Controller:
                 rows=self.queued_exports();key=(jid,page,cid)
                 if any((r['job_id'],r['page'],r['clip_id'])==key and r['status'] in ('queued','paused') for r in rows):raise UserError('This clip is already queued.')
                 if active:
-                    if active.get('job_id')==jid and (active.get('bulk_total') or (active.get('page'),active.get('clip_id'))==(page,cid)):
+                    if (active.get('job_id')==jid or jid in active.get('bulk_jobs',[])) and (active.get('bulk_total') or (active.get('page'),active.get('clip_id'))==(page,cid)):
                         raise UserError('This clip or bulk job is already exporting.')
                     # Validate without writing to the job currently locked by the exporter.
                     _,validated=human.build_review(job,page,cid,data['review']|{'status':'approved'})
@@ -439,27 +439,42 @@ class Controller:
             raise UserError('Invalid export action.')
     def bulk_export(self,jid,data):
         """Only explicitly selected, validated choices; serial export, no new AI or implicit approvals."""
-        job=self.path(jid);items=data.get('items') if isinstance(data,dict) else None
+        items=data.get('items') if isinstance(data,dict) else None
         if not isinstance(items,list) or not 1<=len(items)<=20:raise UserError('Select 1–20 clips to export.')
+        groups={}
+        for item in items:
+            if not isinstance(item,dict):raise UserError('Invalid selection.')
+            source=item.get('job_id',jid)
+            if jid!='*' and source!=jid:raise UserError('Wrong replay for this selection.')
+            path=self.path(source)
+            if not path.is_dir() or path.name!=source or cleanup.linked(self.jobs) or cleanup.linked(self.jobs/source):raise UserError('Saved job not found or linked.')
+            groups.setdefault(source,[]).append(item)
         with self.lock:
             if self.auth_action or self.run and self.run['running']:raise UserError('Wait for the current operation.')
             if not workflow.authorized(self.root) and data.get('consent') is not True:raise UserError('Authorize selected HD retrieval first.')
-            if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
-            pairs=[];prepared=[];posts=posted.history(self.root,jid[:11])
-            with runner.locked(job):
-                for item in items:
-                    if not isinstance(item,dict) or not isinstance(item.get('review'),dict):raise UserError('Invalid selected review.')
-                    page,cid=item.get('page'),item.get('clip_id')
-                    if not isinstance(page,str) or not PAGE.fullmatch(page) or not isinstance(cid,str) or not CLIP.fullmatch(cid+'.mp4') or (page,cid) in pairs:raise UserError('Invalid or duplicate selected clip.')
-                    review=item['review']
-                    if all(type(review.get(k)) is int for k in ('start_ms','end_ms')) and posted.match(posts,'/'.join((jid,page,cid)),review['start_ms'],review['end_ms']):
-                        raise UserError('Already posted or overlapping a posted clip. Export individually to override.')
-                    pairs.append((page,cid));prepared.append(human.build_review(job,page,cid,item['review']|{'status':'approved'}))
-                # No writes until all choices validate. Each write is atomic; not a cross-file transaction.
+            batches={};prepared=[]
+            with contextlib.ExitStack() as locks:
+                for source,choices in groups.items():
+                    job=self.path(source)
+                    if self.saved(source)['settings'].get('local_sha256') is not None:raise UserError('Original local recording required for HD export.')
+                    locks.enter_context(runner.locked(job))
+                    pairs=batches[source]=[]
+                    posts=posted.history(self.root,source[:11])
+                    for item in choices:
+                        if not isinstance(item,dict) or not isinstance(item.get('review'),dict):raise UserError('Invalid selected review.')
+                        page,cid=item.get('page'),item.get('clip_id')
+                        if not isinstance(page,str) or not PAGE.fullmatch(page) or not isinstance(cid,str) or not CLIP.fullmatch(cid+'.mp4') or (page,cid) in pairs:raise UserError('Invalid or duplicate selected clip.')
+                        if self.queued_for(source,page,cid):raise UserError('A selected clip is already queued.')
+                        review=item['review']
+                        if all(type(review.get(k)) is int for k in ('start_ms','end_ms')) and posted.match(posts,'/'.join((source,page,cid)),review['start_ms'],review['end_ms']):
+                            raise UserError('Already posted or overlapping a posted clip. Export individually to override.')
+                        pairs.append((page,cid));prepared.append(human.build_review(job,page,cid,item['review']|{'status':'approved'}))
                 for path,value in prepared:human.cloud.atomic_json(path,value)
-                for page,cid in pairs:hd.approved(job,page,cid,1080,workflow.CAP)
+                for source,pairs in batches.items():
+                    for page,cid in pairs:hd.approved(self.path(source),page,cid,1080,workflow.CAP)
             if data.get('consent') is True:workflow.set_authorized(self.root,True)
-            return self.start_local_export(jid,*pairs[0],dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True),batch=pairs)
+            first=next(iter(batches))
+            return self.start_local_export(first,*batches[first][0],dict(resolution=1080,max_mib=workflow.CAP,consent=True,auto_save=True),batch=batches[first],groups=batches)
     def resume_bulk(self,jid):
         job=self.path(jid)
         with self.lock:
@@ -477,7 +492,7 @@ class Controller:
             if not self.run or not self.run['running'] or self.run.get('kind')!='export' or not self.run.get('clip_id'):raise UserError('No active reviewed export.')
             if self.run.get('phase') not in ('rendering','verifying'):raise UserError('Cancellation is available during rendering or verification; source retrieval must finish safely.')
             self.export_cancel.set();return {'cancel_requested':True}
-    def start_local_export(self,jid,page,cid,options=None,*,batch=None,resume_queue=None):
+    def start_local_export(self,jid,page,cid,options=None,*,batch=None,resume_queue=None,groups=None):
         job=self.path(jid)
         with self.lock:
             if self.run and self.run['running']:raise UserError('Wait for the current job or export to finish.')
@@ -493,15 +508,17 @@ class Controller:
                 if self.saved(jid)['settings'].get('local_sha256') is not None:raise UserError('Local-recording jobs require original HD media; no automatic remote substitution.')
                 hd.approved(job,page,cid,res,cap)
             self.lines.clear();self.run=dict(job_id=jid,kind='export',running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=0,total=0,seconds=0,model='',page=page,clip_id=cid,resolution=res,phase='starting',progress={})
-            pairs=batch or [(page,cid)]
+            groups=groups or {jid:batch or [(page,cid)]}
+            pairs=[(source,pg,clip) for source,entries in groups.items() for pg,clip in entries]
             destination=delivery.folder(self.root) if options.get('auto_save') is True and res!=360 else None
-            queue=resume_queue
+            queues={}
             if batch:
                 try:
-                    queue=queue or bulk_recovery.new(job,pairs,destination)
+                    for source,entries in groups.items():
+                        queues[source]=resume_queue or bulk_recovery.new(self.path(source),entries,destination)
                 except (ValueError,OSError):
                     self.run=None;raise
-                self.run.update(bulk_total=len(pairs),bulk_index=0,bulk_results=[])
+                self.run.update(bulk_jobs=list(groups),bulk_total=len(pairs),bulk_index=0,bulk_results=[])
             self.export_cancel=threading.Event()
             self.log('Rendering approved local review export · no downloads or AI requests.' if res==360 else 'Retrieving only the approved HD interval · no AI requests.')
             # Exports do not accept pause, but server close uses this marker.
@@ -514,11 +531,14 @@ class Controller:
             def work():
                 code=1
                 try:
-                    with runner.locked(job):
-                        for index,(pg,clip) in enumerate(pairs,1):
+                    with contextlib.ExitStack() as locks:
+                        for source in groups:locks.enter_context(runner.locked(self.path(source)))
+                        for index,(source,pg,clip) in enumerate(pairs,1):
+                            job=self.path(source)
+                            queue=queues.get(source)
                             if self.export_cancel.is_set():raise export_progress.Cancelled('Export cancelled')
                             with self.lock:
-                                self.run.update(page=pg,clip_id=clip,phase='starting',progress={})
+                                self.run.update(job_id=source,page=pg,clip_id=clip,phase='starting',progress={})
                                 self.run.pop('output',None);self.run.pop('output_bytes',None);self.run.pop('error',None);self.run.pop('download_path',None);self.run.pop('delivery_warning',None)
                                 if batch:self.run['bulk_index']=index;self.log(f'Export {index}/{len(pairs)} · {pg}/{clip}\n')
                             try:
@@ -538,14 +558,14 @@ class Controller:
                                 else:
                                     report(dict(phase='complete',percent=100));self.log('Approved export verified and ready.\n')
                                 if batch:
-                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='complete' if not delivery_pending else 'delivery_pending',output=self.run.get('output'),download_path=self.run.get('download_path'),delivery_warning=self.run.get('delivery_warning'))]
+                                    with self.lock:self.run['bulk_results']=[*self.run['bulk_results'],dict(job_id=source,page=pg,clip_id=clip,status='complete' if not delivery_pending else 'delivery_pending',output=self.run.get('output'),download_path=self.run.get('download_path'),delivery_warning=self.run.get('delivery_warning'))]
                                     bulk_recovery.mark(job,queue,pg,clip,self.run['bulk_results'][-1])
                             except export_progress.Cancelled:raise
                             except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
                                 if not batch:raise
                                 detail=re.sub(r'https?://[^\s]+','[URL omitted]',str(exc)[:250] if isinstance(exc,ValueError) else type(exc).__name__)
                                 with self.lock:
-                                    self.run['error']=detail;self.run['bulk_results']=[*self.run['bulk_results'],dict(page=pg,clip_id=clip,status='failed',error=detail)]
+                                    self.run['error']=detail;self.run['bulk_results']=[*self.run['bulk_results'],dict(job_id=source,page=pg,clip_id=clip,status='failed',error=detail)]
                                 bulk_recovery.mark(job,queue,pg,clip,self.run['bulk_results'][-1]);report(dict(phase='failed'));self.log('Selected clip export failed: '+detail+'\n')
                     if batch:
                         delivered=sum(x['status']=='complete' for x in self.run['bulk_results'])
@@ -757,7 +777,8 @@ def create_app(controller,host,token):
         if req.url.path.startswith('/api/') and not hmac.compare_digest(req.headers.get('x-streamcut-token',''),token):return JSONResponse({'detail':'Invalid local session.'},403)
         if req.method=='POST' and req.url.path!='/api/import':
             length=req.headers.get('content-length','')
-            if not length.isdigit() or int(length)>MAX_JSON:return JSONResponse({'detail':'Request too large.'},413)
+            limit=128*1024 if req.url.path.endswith('/bulk-export') else MAX_JSON
+            if not length.isdigit() or int(length)>limit:return JSONResponse({'detail':'Request too large.'},413)
         response=await call_next(req)
         response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
         return response
