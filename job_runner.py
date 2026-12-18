@@ -412,13 +412,15 @@ def process_page(root,i,plan,budget,session,model,signals,local=None):
     # single-section receipt. A grouped marker persists through resume.
     group_active=(evidence/grouped_edit.MARKER).exists()
     if grouping and not group_active and not budget.recoverable:group_active=grouped_edit.enable(evidence)
+    from efficient_edit_v94 import EditingRequest
+    editing_request=EditingRequest(budget)
     editor=grouped_edit if group_active else edit
     editing=edit.finish(evidence,allow_partial=True)
     emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
-    while editing['status']!='proposed' or editor.has_pending(evidence,model,budget):
+    while editing['status']!='proposed' or editor.has_pending(evidence,model,editing_request):
         if not budget.remaining and not budget.recoverable:raise Pause('Editing paused at request cap.')
         before=(editing['reviewed_sections'],budget.used,budget.recoverable)
-        editing=editor.review(evidence,session,model,max(1,min(6,budget.remaining)),request=budget)
+        editing=editor.review(evidence,session,model,max(1,min(6,budget.remaining)),request=editing_request)
         emit(f'Editing sections: {editing["reviewed_sections"]}/{editing["total_sections"]}; {editing["proposed_clips"]} proposed clips; {budget.remaining} new requests available this run.')
         if before==(editing['reviewed_sections'],budget.used,budget.recoverable):raise Pause('Editing made no progress. Check saved response and request budget.')
     if budget.paused:raise Pause('Pause requested before rendering. Editorial decisions retained.')
