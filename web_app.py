@@ -160,6 +160,8 @@ class Controller:
             self.serial+=1;self.lines.append({'id':self.serial,'text':line[:2000]})
     def start(self,data):
         if not isinstance(data,dict) or data.get('consent') is not True:raise UserError('Confirm media permission and ChatGPT plan usage first.')
+        token_pause=data.get('token_pause',0)
+        if not runner.valid_int(token_pause,0,10000000):raise UserError('Invalid token pause.')
         auto=data.get('auto_config') is True
         requests,total,seconds=(data.get(k) for k in ('requests','total','seconds'))
         if not all((runner.valid_int(requests,1,100),runner.valid_int(total,1,500),runner.valid_int(seconds,60,3600))):raise UserError('Check request and footage limits.')
@@ -206,7 +208,7 @@ class Controller:
             if hit and data.get('recheck')!=hit[0]:
                 return dict(recheck=hit[0],job_id=jid)
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
-            args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
+            args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--token-pause',str(token_pause),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
             if hit:args+=['--metadata-recheck',hit[0]]
             if not settings:args+=['--adaptive-initial']
             if auto:args+=['--auto-config']
