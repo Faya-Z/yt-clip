@@ -43,3 +43,20 @@ class Styles(unittest.TestCase):
             saved=review.valid_choice(clip,dict(data,subtitle_key=review.subtitles.key(old,94)))
             self.assertNotIn('subtitle_palette',saved)
             self.assertEqual(review.subtitle_data(Path('.'),clip,saved),old)
+
+    def test_archive(self):
+        import tempfile,json
+        import caption_calibration_v80 as cal
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            archive=root/'Job_Feedback'
+            archive.mkdir()
+            name='abcdefghijk'
+            item=dict(schema=1,page='page_001',identity=dict(clip_id='c001'),
+                      title='Old clip',captions=['First option','Second option','Third option','Fourth option','Fifth option'],
+                      labels=['usable','not_usable','unknown','unknown','unknown'],notes='private note')
+            doc=dict(schema=1,job=name,feedback=dict(schema=1,job=name,feedback=[item,item]))
+            (archive/(name+'-'+'a'*32+'.json')).write_text(json.dumps(doc))
+            rows=cal.with_archive(root/'Jobs'/'12345678901',[])
+            self.assertEqual(rows,[dict(event='Old clip',usable=['First option'],not_usable=['Second option'])])
+            self.assertFalse(cal.with_archive(root/'Jobs'/name,[]))
