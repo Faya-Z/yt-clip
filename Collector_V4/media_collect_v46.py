@@ -41,6 +41,7 @@ def open_media(plan,budget,requested='auto',resolution=360,*,cache=None):
             if requested!='hls':raise SectionError('production_requires_hls')
             mode,selected='hls',hls.choose_hls(info,language,resolution)
         else:mode,selected=choose_transport(info,language,requested)
+        if cache is not None and hasattr(cache,'selected'):cache.selected(selected)
         budget.diagnostics.update(selected_transport=mode,format_ids=[re.sub(r'[^A-Za-z0-9_.-]', '_', str(f.get('format_id','')))[:80] for f in selected],stage='opening_tracks')
         print('Selected advertised transport:',mode,'formats:',*[f.get('format_id') for f in selected],flush=True)
         # No retry/fallback around these initial media requests or materialization.
