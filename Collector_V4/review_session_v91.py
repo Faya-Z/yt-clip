@@ -4,43 +4,90 @@ from pathlib import Path
 import os,subprocess,sys,time,re
 from urllib.parse import parse_qs,urlsplit
 
-def reuse_seconds(selected,now):
-    # Only extend when both selected tracks provide an explicit expiry.
-    limit=1800 if len(selected)==2 else 300
+def url_lifetime(url, now):
+    """Use the earliest advertised expiry and leave two minutes for retrieval."""
+    parts = urlsplit(url)
+    values = parse_qs(parts.query, keep_blank_values=True).get('expire', [])
+    values += re.findall(r'/expire/([^/]*)(?=/|$)', parts.path)
+    if not values:
+        return 300
+    if not all(re.fullmatch('[0-9]{1,12}', v) for v in values):
+        return 0
+    return max(0, min(map(int, values)) - now - 120)
+
+
+def reuse_seconds(selected, now):
+    limit = 1800 if len(selected) == 2 else 300
     for fmt in selected:
-        parts=urlsplit(fmt.get('url',''))
-        values=parse_qs(parts.query).get('expire',[])+re.findall(r'/expire/([0-9]+)(?=/|$)',parts.path)
-        expiries=[int(v) for v in values if re.fullmatch('[0-9]{1,12}',v)]
-        limit=min(limit,min(expiries)-now-120 if expiries else 300)
-    return max(0,limit)
+        limit = min(limit, url_lifetime(fmt.get('url', ''), now))
+    return limit
 
 
 class Metadata:
-    def __init__(self,clock=time.monotonic,wall=time.time):
-        self.wall=wall
-        self.clock=clock
-        self.entry=None
+    """One worker, one replay. Keep parsed VOD indexes only in process memory."""
 
-    def get(self,plan,fetch):
-        key=(plan['video_id'],plan['duration'],plan.get('language'))
+    def __init__(self, clock=time.monotonic, wall=time.time):
+        self.wall = wall
+        self.clock = clock
+        self.entry = self.playlists = None
+
+    def clear(self):
+        self.entry = self.playlists = None
+
+    def get(self, plan, fetch):
+        key = (plan['video_id'], plan['duration'], plan.get('language'))
         if self.entry:
-            prior,created,info=self.entry
-            if prior==key and 0<=self.clock()-created<self.ttl and self.wall()<self.deadline:
-                print('Reusing validated replay metadata for this page.',flush=True)
+            prior, created, info = self.entry
+            if prior == key and 0 <= self.clock()-created < self.ttl and self.wall() < self.deadline:
+                print('Reusing validated replay metadata for this page.', flush=True)
                 return info
-        self.entry=None
-        created=self.clock()
-        info=fetch()
-        self.ttl=300
-        self.deadline=self.wall()+300
-        self.entry=key,created,info
+        self.clear()
+        created = self.clock()
+        info = fetch()
+        self.ttl = 300
+        self.deadline = self.wall()+300
+        self.entry = key, created, info
         return info
 
+    def selected(self, formats):
+        now = self.wall()
+        self.ttl = reuse_seconds(formats, now)
+        self.deadline = now + self.ttl
 
-    def selected(self,formats):
-        now=self.wall()
-        self.ttl=reuse_seconds(formats,now)
-        self.deadline=now+self.ttl
+    @staticmethod
+    def _selection(formats):
+        return tuple((x.get('format_id'), x['url']) for x in formats)
+
+    def take_indexes(self, formats):
+        if self.playlists is None:
+            return None
+        selection, created, deadline, ttl, refs = self.playlists
+        if (self.entry is not None and selection == self._selection(formats)
+                and 0 <= self.clock()-created < ttl and self.wall() < deadline
+                and self.wall() < self.deadline):
+            return refs
+        self.playlists = None
+        return None
+
+    def remember_indexes(self, formats, tracks, opened):
+        # Caller supplies only fully parsed, unencrypted, complete VOD playlists.
+        if self.entry is None or set(tracks) != {'video','audio'}:
+            return
+        refs = {kind: tuple(track.refs) for kind, track in tracks.items()}
+        now = self.wall()
+        ttl = min(1800, self.deadline-now)
+        for rows in refs.values():
+            if not rows:
+                return
+            # The parser rejects changes of init URL within a track.
+            if rows[0].init:
+                ttl = min(ttl, url_lifetime(rows[0].init, now))
+            for row in rows:
+                ttl = min(ttl, url_lifetime(row.url, now))
+                if ttl <= 0:
+                    return
+        self.playlists = self._selection(formats), opened, now+ttl, ttl, refs
+
 
 class ReviewWorker:
     def __init__(self):
