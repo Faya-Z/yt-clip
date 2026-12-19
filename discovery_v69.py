@@ -145,13 +145,19 @@ def commit(job,m,group,packet,raw,model):
         i=d['block_id']
         if i in rows:duplicates.add(i)
         rows[i]=d
-    valid={}
-    for i,b in expected.items():
-        if i in duplicates:errors.append(ValueError('invalid block decision'));continue
-        if i not in rows:errors.append(ValueError('incomplete response; missing blocks are not reviewed'));continue
-        try:validate_one(m,b,rows[i])
-        except (ValueError,TypeError,KeyError) as exc:errors.append(exc);continue
-        valid[i]=rows[i]
+    # The normal case checks the entire packet together. Only malformed
+    # answers require individual validation to rescue every usable decision.
+    try:
+        p.v43.validate(m,packet,r)
+        valid=rows
+    except (ValueError,TypeError,KeyError):
+        valid={}
+        for i,b in expected.items():
+            if i in duplicates:errors.append(ValueError('invalid block decision'));continue
+            if i not in rows:errors.append(ValueError('incomplete response; missing blocks are not reviewed'));continue
+            try:validate_one(m,b,rows[i])
+            except (ValueError,TypeError,KeyError) as exc:errors.append(exc);continue
+            valid[i]=rows[i]
     for row,q in group:
         prior=saved(job,m,q,model);full=Path(job)/'responses'/(q['batch_id']+'.json')
         for b in q['blocks']:
@@ -209,13 +215,15 @@ def salvage_legacy(job,state,m,packets,done,model,request):
 
 def review(job,session,model,max_requests,*,request):
     if type(max_requests) is not int or not 1<=max_requests<=10:raise ValueError('Explicit request limit must be 1–10')
-    state,m,packets=p.job_scope(job);done={q['batch_id'] for q,_ in p.pairs_for(job,m,packets)}
+    state,m,packets=p.job_scope(job)
     marker=Path(job)/MARKER;legacy=Path(job)/'active_discovery_v68.json'
     # Keep old pending fingerprints recoverable. Never reinterpret an old answer.
     if not marker.exists() and request.recoverable:
         return old.review(job,session,model,1,request=request)
     if legacy.exists():legacy.unlink()
-    if not marker.exists() and not request.recoverable:salvage_legacy(job,state,m,packets,done,model,request)
+    if not marker.exists() and not request.recoverable and latest_rejected(request):
+        done={q['batch_id'] for q,_ in p.pairs_for(job,m,packets)}
+        salvage_legacy(job,state,m,packets,done,model,request)
     by_id={q['batch_id']:(row,q) for row,q in packets}
     for _ in range(max_requests):
         done={q['batch_id'] for q,_ in p.pairs_for(job,m,packets)}
