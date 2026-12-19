@@ -26,13 +26,13 @@ def load(path):
     if Path(path).stat().st_size>40*1024*1024:raise ValueError('JSON exceeds local limit')
     return json.loads(Path(path).read_text('utf-8-sig'))
 
-def prepare_job(bundle,job,expected=None):
+def prepare_job(bundle,job,expected=None,*,schedule=None):
     bundle,job=Path(bundle),Path(job)
     if job.exists():raise FileExistsError('Choose a new job directory')
     job.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.job-',dir=job.parent) as tmp:
         stage=Path(tmp)/'job';stage.mkdir();review=stage/'review'
-        status=v46.prepare(bundle,review,expected=expected,images=True,ranking='dual')
+        status=v46.prepare(bundle,review,expected=expected,images=True,ranking='dual',schedule=schedule)
         if status.get('status')!='ready_for_editorial_review':raise ValueError('No usable evidence. Original archive retained.')
         index=load(review/'queue_index.json');hashes={}
         for row in index:
