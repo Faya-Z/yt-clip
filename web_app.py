@@ -44,23 +44,30 @@ STAGES={f'Stage: {name}':name for name in ('Collecting evidence','Preparing save
 class UserError(ValueError):pass
 
 @functools.lru_cache(maxsize=4096)
-def _journal_row(path,size,modified,changed):
+def _journal_row(path,size,modified,changed,inode):
     return small_json(path,{}) or {}
 
-def journal_usage(job,request_files=None):
-    totals=dict(input_tokens=0,output_tokens=0,total_tokens=0);count=0
+def journal_usage(job,request_files=None,*,after=None):
+    rows = []
+    current = []
     for path in ((job/'requests').glob('*.json') if request_files is None else request_files):
-        if not re.fullmatch(r'[0-9]{6}\.json',path.name):continue
+        if not re.fullmatch(r'[0-9]{6}\.json', path.name):
+            continue
         try:
-            st=path.stat();row=_journal_row(path,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
-        except OSError:continue
-        if not isinstance(row,dict):continue
-        usage=row.get('usage',{})
-        if not isinstance(usage,dict) or not usage:continue
-        if any(type(v) is not int or v<0 for v in usage.values()):continue
-        count+=1
-        for k in totals:totals[k]+=usage.get(k,0)
-    return dict(usage_records=count,reported_tokens=totals)
+            st = path.stat()
+            row=_journal_row(path, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+            rows.append(row)
+            if after is not None and int(path.stem)>after:
+                current.append(row)
+        except OSError:
+            continue
+    usage=runner.summarized_usage(rows)
+    if after is not None:
+        run=runner.summarized_usage(current)
+        usage.update(run_reported_tokens=run['reported_tokens']['total_tokens'],
+                     run_usage_records=run['usage_records'])
+    return usage
+
 
 def small_json(path,default=None):
     try:
@@ -210,12 +217,17 @@ class Controller:
             temp=tempfile.TemporaryDirectory(prefix='streamcut-web-');pause=Path(temp.name)/'pause'
             args=[sys.executable,'-u',str(self.root/'job_runner.py'),source,'--jobs',str(self.jobs),'--token-pause',str(token_pause),'--run-requests',str(requests),'--job-requests',str(total),'--max-seconds',str(seconds),'--pause-file',str(pause),'--saved-account']
             if hit:args+=['--metadata-recheck',hit[0]]
-            if not settings:args+=['--adaptive-initial']
+            if not settings:
+                args+=['--adaptive-initial']
+                if data.get('pair_adaptive') is True:args+=['--pair-adaptive']
             if auto:args+=['--auto-config']
             if additional:args+=['--adaptive-seconds',str(additional)]
             if model:args+=['--model',model]
             if jid!=vid:args+=['--name',jid[12:]]
             self.lines.clear();self.run=dict(job_id=jid,running=True,pause_requested=False,exit_code=None,started=int(time.time()),requests=requests,total=total,seconds=seconds,model=model)
+            self.run.update(token_pause=token_pause,auto_config=auto,
+                            start_attempts=sum(1 for f in (dest/'requests').glob('*.json')
+                                               if re.fullmatch(r'[0-9]{6}\.json',f.name) and f.is_file()))
             self.pause_path=pause;self.log('Starting job · using saved ChatGPT account.\n')
             self.worker=threading.Thread(target=self._execute,args=(args,temp),name='streamcut-job',daemon=False);self.worker.start()
             return dict(self.run)
@@ -302,6 +314,7 @@ class Controller:
         try:
             with runner.locked(job):
                 budget=runner.RequestBudget(job/'requests',1,cap)
+                budget.stage='captions'
                 if not budget.remaining:raise UserError('Saved job request cap reached; no request sent.')
                 if budget.recoverable:raise UserError('Recover interrupted analysis first.')
                 with runner.cloud_session(saved=True) as session:
@@ -630,7 +643,7 @@ class Controller:
         hd.close_retrieval_worker()
         self.regeneration_done.wait()
         if self.auth_thread and self.auth_thread.is_alive():self.auth_thread.join()
-    def saved(self,jid,*,details=True):
+    def saved(self,jid,*,details=True,after=None):
         p=self.path(jid)
         if not p.is_dir():raise UserError('Saved job not found.')
         read=small_json if details else polled_json
@@ -639,7 +652,7 @@ class Controller:
         if not isinstance(summary,dict) or not isinstance(settings,dict):raise UserError('Saved job metadata is invalid.')
         # These counts describe saved files, not validated new model decisions; final status is from runner.
         responses=sum(1 for f in (p/'discovery/responses').glob('*.json') if f.is_file())
-        request_files=[f for f in (p/'requests').glob('*.json') if f.is_file()]
+        request_files=[f for f in (p/'requests').glob('*.json') if re.fullmatch(r'[0-9]{6}\.json',f.name) and f.is_file()]
         attempts=len(request_files)
         manifests=[]
         if details:
@@ -680,7 +693,7 @@ class Controller:
             queue=bulk_recovery.load(p);unfinished=sum(x['status']!='complete' for x in queue['items']) if queue else 0
         except (ValueError,OSError,KeyError,TypeError):unfinished=0
         result=dict(auto_config=(p/runner.autoconfig.NAME).is_file(),unfinished_exports=unfinished,id=jid,status=summary.get('status','saved'),reason=summary.get('reason',''),settings=settings,summary=summary,saved_batches=responses,total_batches=len(index) if isinstance(index,list) else 0,attempts=attempts,clips=manifests)
-        if not details:result['usage']=journal_usage(p,request_files) if (p/'requests').is_dir() else summary.get('requests',{})
+        if not details:result['usage']=journal_usage(p,request_files,after=after) if (p/'requests').is_dir() else summary.get('requests',{})
         return result
     def empty_jobs(self):
         with self.lock:
@@ -759,7 +772,14 @@ class Controller:
         for p in self.jobs.glob('*'):
             if not p.is_dir() or not JOB_ID.fullmatch(p.name):continue
             try:
-                d=self.saved(p.name,details=False)
+                current=active and active['job_id']==p.name
+                after=active.get('start_attempts') if current else None
+                d=self.saved(p.name,details=False,after=after)
+                config=polled_json(p/runner.autoconfig.NAME,{}) if d['auto_config'] else {}
+                limit=config.get('total') if isinstance(config,dict) else None
+                if not runner.valid_int(limit,1,500):limit=None
+                if current and active.get('auto_config'):active['total']=limit
+                if limit:d['usage']['automatic_cap']=limit
                 jobs.append({k:d[k] for k in ('id','status','reason','saved_batches','total_batches','attempts','settings','auto_config')}|{'usage':d['usage'],'clips':len(d['clips']),'updated':int(p.stat().st_mtime),'adaptive_seconds':d['summary'].get('adaptive_seconds',0),'adaptive_complete':d['summary'].get('adaptive_complete',False),'deferred_events':d['summary'].get('deferred_events',0),'adaptive_over_budget':d['summary'].get('adaptive_over_budget',0),'initial_screened':d['summary'].get('initial_screened'), 'initial_over_budget':d['summary'].get('initial_over_budget')})
             except (OSError,ValueError,KeyError,TypeError):continue
         jobs.sort(key=lambda x:x['updated'],reverse=True)
