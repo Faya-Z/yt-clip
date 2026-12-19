@@ -114,10 +114,15 @@ def choose_hls(info,language,resolution=360):
     return v,a
 
 class HlsTrack:
-    def __init__(self,ydl,fmt,budget,duration,kind):
+    def __init__(self,ydl,fmt,budget,duration,kind,*,validated_refs=None):
         self.ydl,self.headers,self.budget,self.kind=ydl,fmt.get('http_headers') or {},budget,kind
         self.format_id=str(fmt.get('format_id',''))
         self.failure={'code':None}
+        if validated_refs is not None:
+            # In-memory parsed VOD references from the same validated formats.
+            # No playlist bytes, previous connection, or old budget are reused.
+            self.refs = validated_refs
+            return
         self.refs=parse_playlist(get_bytes(ydl,fmt['url'],self.headers,budget,MAX_MANIFEST,manifest_kind=kind),fmt['url'],duration)
         budget.diagnostics['playlists'][-1]['segments']=len(self.refs)
     def select(self,a,b):
