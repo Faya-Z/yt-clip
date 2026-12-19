@@ -64,18 +64,29 @@ def job_scope(job):
     if seen!={b['id'] for b in m['blocks']}:raise ValueError('Incomplete queue')
     return state,m,packets
 
-def pairs_for(job,m,packets):
+def _read_results(job,m,packets):
     folder=Path(job)/'responses';pairs=[]
     for row,p in packets:
         path=folder/(p['batch_id']+'.json')
         if path.exists():
             wrapped=load(path)
             if wrapped['package_id']!=m['package_id'] or wrapped['provider'] not in ('ChatGPT plan','manual import') or not wrapped.get('model'):raise ValueError('Invalid response provenance')
-            r=wrapped['response'];v43.validate(m,p,r);pairs.append((p,r))
-    return pairs
+            pairs.append((p,wrapped['response']))
+    # Only return validated pairs. Share the same validation with progress
+    # and planning, which also need the calculated ledger.
+    return pairs,v43.ledger(m,pairs)
+
+
+def pairs_for(job,m,packets):
+    return _read_results(job,m,packets)[0]
+
+
+def ledger_for(job,m,packets):
+    return _read_results(job,m,packets)[1]
+
 
 def progress(job):
-    _,m,packets=job_scope(job);pairs=pairs_for(job,m,packets);ledger=v43.ledger(m,pairs)
+    _,m,packets=job_scope(job);pairs,ledger=_read_results(job,m,packets)
     return dict(video_id=m['video_id'],reviewed_batches=len(pairs),total_batches=len(packets),reviewed_blocks=ledger['reviewed_blocks'],total_blocks=ledger['total_blocks'],review_complete=ledger['review_complete'],events=len(ledger['events']),verified_clips=0)
 
 def content_for(job,row,packet,state):
@@ -130,7 +141,7 @@ def review(job,session,model,max_requests,*,request=cloud.respond):
     return progress(job)
 
 def media_plan(job,max_seconds=540):
-    _,m,packets=job_scope(job);l=v43.ledger(m,pairs_for(job,m,packets))
+    _,m,packets=job_scope(job);l=ledger_for(job,m,packets)
     if not l['review_complete']:raise ValueError('Review is incomplete. Do not represent partial evidence as a full replay verdict.')
     p=v43.plan(m,l,max_seconds);folder=Path(job)/'plans';folder.mkdir(exist_ok=True)
     cloud.atomic_json(folder/'ledger.json',l);cloud.atomic_json(folder/'footage_plan.json',p);cloud.atomic_json(folder/'budget.json',{'max_seconds':max_seconds})
@@ -175,7 +186,7 @@ def main():
         elif a.cmd=='plan':out=media_plan(a.job,a.max_seconds)
         elif a.cmd=='media':
             f=a.job/'plans'/'footage_plan.json';plan=load(f)
-            _,m,packets=job_scope(a.job);ledger=v43.ledger(m,pairs_for(a.job,m,packets));budget=load(a.job/'plans'/'budget.json')['max_seconds']
+            _,m,packets=job_scope(a.job);ledger=ledger_for(a.job,m,packets);budget=load(a.job/'plans'/'budget.json')['max_seconds']
             if not ledger['review_complete'] or plan!=v43.plan(m,ledger,budget):raise ValueError('Plan does not match saved editorial ledger')
             return subprocess.call([sys.executable,str(ROOT/'Collector_V4'/'media_collect_v46.py'),'--plan',str(f.resolve()),'--output',str((a.job/'media').resolve()),'--max-mib',str(a.max_mib)])
         elif a.cmd=='edit-evidence':
