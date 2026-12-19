@@ -20,7 +20,9 @@ def choose_transport(info,language,requested='auto'):
 @contextlib.contextmanager
 def open_media(plan,budget,requested='auto',resolution=360,*,cache=None):
     from yt_dlp import YoutubeDL
-    os.environ['PATH']=str(Path(sys.executable).parent)+os.pathsep+os.environ.get('PATH','')
+    binary_dir = str(Path(sys.executable).parent)
+    if os.environ.get('PATH','').split(os.pathsep,1)[0] != binary_dir:
+        os.environ['PATH'] = binary_dir + os.pathsep + os.environ.get('PATH','')
     log=collect.Logger()
     with YoutubeDL(dict(compat_opts={'no-certifi'},quiet=True,noprogress=True,logger=log,noplaylist=True,skip_download=True,socket_timeout=20,retries=0,extractor_retries=0,check_formats=False)) as ydl:
         budget.diagnostics['stage']='metadata'
@@ -44,15 +46,37 @@ def open_media(plan,budget,requested='auto',resolution=360,*,cache=None):
         if cache is not None and hasattr(cache,'selected'):cache.selected(selected)
         budget.diagnostics.update(selected_transport=mode,format_ids=[re.sub(r'[^A-Za-z0-9_.-]', '_', str(f.get('format_id','')))[:80] for f in selected],stage='opening_tracks')
         print('Selected advertised transport:',mode,'formats:',*[f.get('format_id') for f in selected],flush=True)
-        # No retry/fallback around these initial media requests or materialization.
-        if mode=='hls':
-            tracks={k:hls.HlsTrack(ydl,f,budget,plan['duration'],k) for k,f in zip(('video','audio'),selected)}
-            failure={'code':None}
-            for t in tracks.values():t.failure=failure
-        else:
-            tracks={k:sections.IndexedTrack(sections.remote(ydl,f,budget),plan['duration']) for k,f in zip(('video','audio'),selected)}
-        budget.diagnostics['stage']='tracks_ready'
-        yield tracks
+        # Same transport and limits on every page, even on a playlist hit.
+        reuse = mode == 'hls' and resolution == 360 and hasattr(cache, 'take_indexes')
+        opened = cache.clock() if reuse else None
+        indexes = cache.take_indexes(selected) if reuse else None
+        try:
+            if mode == 'hls':
+                tracks = {}
+                failure = {'code': None}
+                for kind, fmt in zip(('video','audio'), selected):
+                    options = {'validated_refs': indexes[kind]} if indexes else {}
+                    track = hls.HlsTrack(ydl, fmt, budget, plan['duration'], kind, **options)
+                    track.failure = failure
+                    tracks[kind] = track
+                if indexes:
+                    budget.diagnostics['playlists_reused'] = True
+                    print('Reused both validated review playlists. No additional playlist requests.', flush=True)
+            else:
+                tracks = {k: sections.IndexedTrack(sections.remote(ydl,f,budget),plan['duration'])
+                          for k,f in zip(('video','audio'), selected)}
+            budget.diagnostics['stage'] = 'tracks_ready'
+            yield tracks
+            if reuse:
+                if failure['code'] is not None:
+                    cache.clear()
+                elif indexes is None:
+                    cache.remember_indexes(selected, tracks, opened)
+        except BaseException:
+            if cache is not None and hasattr(cache, 'clear'):
+                cache.clear()
+            raise
+
 
 def read_plan(path):
     if path.stat().st_size>sections.MIB:raise ValueError('oversized plan')
