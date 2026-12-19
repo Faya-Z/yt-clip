@@ -1,6 +1,6 @@
-# StreamCut V9.1 preview
+# StreamCut V9.1.5 preview
 
-Extract this branch to a separate Windows folder. Leave RC10 intact. With Python 3.14, Git (for updates only), FFmpeg and FFprobe available, run Start_Vault_Preview.bat. The default vault is Documents/AI-Vault-v1. Drag a different vault folder onto the launcher if necessary. Allow the local dependency installation if needed. The sidebar should show V9.1 PREVIEW. This source ZIP has no Git update channel or saved jobs.
+Extract this branch to a separate Windows folder. Leave RC10 intact. With Python 3.14, Git (for updates only), FFmpeg and FFprobe available, run Start_Vault_Preview.bat. The default vault is Documents/AI-Vault-v1. Drag a different vault folder onto the launcher if necessary. Allow the local dependency installation if needed. The sidebar should show V9.1.5 PREVIEW. This source ZIP has no Git update channel or saved jobs.
 
 The launcher names the included notes and asks before sharing up to 4,000 characters from Editorial Rules.md and Feedback.md under Projects/StreamCut. New editorial snapshots can also include creator and timing guidance and up to four explicitly rated example pairs or groups, including archived ratings. Resuming a job uses its frozen snapshot, even without the vault. Launch_StreamCut_Local.bat without the sharing variable skips vault input for new snapshots.
 
@@ -8,6 +8,21 @@ The launcher names the included notes and asks before sharing up to 4,000 charac
 - **Mark posted** on an approved clip records the saved interval locally. Do this before Delete if you want duplicate warnings. Delete alone does not mark a post. Publication history keeps replay IDs, clip keys, dates and times in Job_Feedback/Published. Remove record forgets the local entry. Nothing is published automatically.
 - Overlap warnings use the same replay ID and at least 80% overlap of the longer interval. Posted matches are excluded from bulk export. Individual export can override. Different uploads of the same footage are not matched.
 - Offline tests from the installed environment: python -m unittest test_vault_context test_vault_pipeline test_streamcut_styles test_release_v91. The last suite renders synthetic media with FFmpeg. No cloud analysis required.
+
+## 9.1.5 preview
+
+**Run details** shows the current run and whole-job usage by stage. A missing provider report is marked as pending or unreported. Approvals and exports use saved edits without calling the model. Regenerating captions uses a model request.
+
+The optional **Pair short follow-up reviews** control is under Advanced analysis settings. It starts off. Eligible new jobs can submit two separate sections together. Sharing a request can influence model decisions. Saved strategies and queues stay in place on resume.
+
+### Maintenance
+
+- `analysis_journal.py` owns request receipts, attempt limits, token accounting and interruption recovery. Keep request identities compatible when changing prompts or image layouts.
+- `discovery_schedule.py` compares fresh queues using the encoder and limits in `discovery_v69.py`. Keep the original queue whenever any measured cost would increase. Test coverage and incomplete replies with `test_schedule_v95.py`.
+- `adaptive_planner.py` builds append-only pages. `adaptive_rounds.py` maps results back to ranked leads by clip ID. Preserve the schema 1 reader when extending page types.
+- `Collector_V4/review_session_v91.py` owns short-lived review metadata and parsed VOD indexes. Keep budgets, transport failure state and media reads scoped to their individual page.
+
+Run `python -m unittest discover` from the application root for offline checks. With the vault path set, `python vault_preflight.py` verifies the editorial note snapshot in temporary jobs. Live service behaviour and subjective clip quality require a separate authorised run.
 
 ## RC10 baseline and release history
 
