@@ -165,13 +165,21 @@ def duplicate(a,b):
     return abs(a['event_time']-b['event_time'])<4 and overlap>=.8*min(a['end']-a['start'],b['end']-b['start'])
 
 
+def choices(record):
+    """In admission order, even when media sections arrive in time order."""
+    return (record['chosen'], record['companion']) if record['schema']==2 else (record['chosen'],)
+
+
 def state(m,ledger,base,rows,records,cap):
     if type(cap) is not int or not 60<=cap<=3600:raise ValueError('Invalid additional footage ceiling')
     rows=validate({'decisions':rows},ledger,base);chosen=list(base['chosen']);used=set();seconds=0
     effective=min(cap,max(0,m['duration']*.89-base['conservative_seconds']))
     for record in records:
-        if record['chosen']['event_index'] in used:raise ValueError('Duplicate adaptive candidate')
-        chosen.append(record['chosen']);used.add(record['chosen']['event_index']);seconds+=record['charge']
+        for candidate in choices(record):
+            if candidate['event_index'] in used:raise ValueError('Duplicate adaptive candidate')
+            chosen.append(candidate)
+            used.add(candidate['event_index'])
+        seconds+=record['charge']
     if seconds>effective+1e-6:raise ValueError('Additional ceiling below committed footage')
     pending=[];duplicates=[];screened=[];over_budget=[]
     for row in rows:
@@ -195,11 +203,34 @@ def next_record(m,ledger,base,rows,records,cap):
     return dict(schema=1,ledger_id=ledger['ledger_id'],base_sha256=fingerprint(base),page=page,cap=cap,chosen=candidate,charge=charge,plan=plan)
 
 
-def load_records(root,m,ledger,base,rows,cap):
+def paired_record(first, after_first):
+    """Pack only the next independent, short, already admitted interval.
+
+    The collector adds 15 s to each end, rounds to microseconds and joins
+    intervals within 2 s. Keep two distinct sections and both sets of handles.
+    The editor separately checks the actual text, images and payload size.
+    """
+    if not after_first['pending']:
+        return first
+    other, charge = after_first['pending'][0]
+    candidate = first['chosen']
+    gap = max(other['start']-candidate['end'], candidate['start']-other['end'])
+    combined = round(first['charge']+charge, 6)
+    if gap <= 32.000002 or combined > 180 or max(first['charge'], charge) > 100:
+        return first
+    item = dict(clip_id='c0001', start=other['start'], end=other['end'])
+    plan = dict(first['plan'], items=first['plan']['items']+[item])
+    return dict(first, schema=2, companion=other, charge=combined, plan=plan)
+
+
+def load_records(root,m,ledger,base,rows,cap,*,pair=False):
     root=Path(root);records=[];folder=root/'adaptive_pages'
     for path in sorted(folder.glob('*.json')):
         if path.name!=f'page_{len(base["pages"])+len(records)+1:03}.json':raise ValueError('Invalid adaptive page sequence')
         record=p.load(path);expected=next_record(m,ledger,base,rows,records,record.get('cap'))
+        if pair and record.get('schema')==2 and expected:
+            after=state(m,ledger,base,rows,records+[expected],record['cap'])
+            expected=paired_record(expected,after)
         if record!=expected:raise ValueError('Saved adaptive page differs')
         records.append(record)
     # Check the caller's new ceiling without invalidating an older page.
@@ -207,9 +238,15 @@ def load_records(root,m,ledger,base,rows,cap):
     return records
 
 
-def save_next(root,m,ledger,base,rows,records,cap):
+def save_next(root,m,ledger,base,rows,records,cap,*,pair=False):
     record=next_record(m,ledger,base,rows,records,cap)
     if record is None:return None
+    if pair:
+        after=state(m,ledger,base,rows,records+[record],cap)
+        # Allow the normal ceiling expansion between pages. Later screening
+        # can append more rows, so this condition is for creation only.
+        if not after['over_budget']:
+            record=paired_record(record,after)
     path=Path(root)/'adaptive_pages'/f'page_{record["page"]:03}.json'
     if path.exists() or (Path(root)/f'page_{record["page"]:03}').exists():raise ValueError('Adaptive page already exists')
     cloud.atomic_json(path,record)
