@@ -140,7 +140,7 @@ def packet_images(packet,source,dest):
             p=dest/f'frames_{n//24+1:02}.jpg';page.save(p,quality=86);written.append(p.name)
     return written
 
-def prepare(source,output,expected=None,*,images=True,ranking='dual'):
+def prepare(source,output,expected=None,*,images=True,ranking='dual',schedule=None):
     output=Path(output)
     if output.exists() and any(output.iterdir()):raise ValueError('prepared directory already contains evidence; choose a new output directory')
     output.mkdir(parents=True,exist_ok=True)
@@ -154,7 +154,13 @@ def prepare(source,output,expected=None,*,images=True,ranking='dual'):
     leads=methods[ranking]
     # If captions were absent, independently derived visual/audience leads still appear.
     if not leads:leads=methods['multichannel']
-    order=ordered_blocks(m,leads);packets=priority_batches(m,order)
+    order=ordered_blocks(m,leads)
+    if schedule is None:
+        packets=priority_batches(m,order)
+    else:
+        packets,measurement=schedule(m,order,priority_batches)
+        if measurement:
+            cr.write(output/'discovery_schedule.json',measurement)
     cr.write(output/'manifest.json',m);cr.write(output/'evidence_audit.json',audit);cr.write(output/'discovery_methods.json',methods)
     (output/'EDITORIAL_PROMPT.txt').write_text(v43.PROMPT+'\n'+PROMPT,encoding='utf-8')
     q=output/'queue';q.mkdir(exist_ok=True);index=[]
