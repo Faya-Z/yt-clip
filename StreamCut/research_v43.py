@@ -103,7 +103,14 @@ def batches(m, max_blocks=8, max_bytes=48000):
 
 
 def validate(m,batch,response):
-    assert_identity(m,'package_id'); assert_identity(batch,'batch_id')
+    assert_identity(m,'package_id')
+    return _validate_batch(m,batch,response)
+
+
+def _validate_batch(m,batch,response):
+    # The caller verifies this manifest once per synchronous operation. Never
+    # cache the verification across disk reads, requests or job boundaries.
+    assert_identity(batch,'batch_id')
     expected={b['id']:b for b in batch['blocks']}
     original={b['id']:b for b in m['blocks']}
     if len(expected)!=len(batch['blocks']) or any(original.get(k)!=b for k,b in expected.items()) or packet(m,batch['blocks'])!=batch:
@@ -150,9 +157,13 @@ def validate(m,batch,response):
 
 
 def ledger(m, pairs):
+    # A 4-hour replay can have fifty batches sharing one large manifest.
+    # Check every batch and decision even when they have been seen before.
+    pairs=list(pairs)
+    assert_identity(m,'package_id')
     seen=set(); events=[]; counts=Counter()
     for batch,response in pairs:
-        ev=validate(m,batch,response)
+        ev=_validate_batch(m,batch,response)
         keys={d['block_id'] for d in response['decisions']}
         if seen&keys: raise ValueError('repeated block review')
         seen.update(keys); events.extend(ev); counts.update(d['outcome'] for d in response['decisions'])
