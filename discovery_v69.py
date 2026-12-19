@@ -110,12 +110,22 @@ def repack(job,state,group,packet):
         result.append(dict(type='input_image',image_url='data:image/jpeg;base64,'+base64.b64encode(raw.getvalue()).decode('ascii')))
     return result
 
+def packet_text(packet, ids, efficient):
+    compact = old.compact(packet)
+    if efficient:
+        compact = efficient_text(compact)
+    return json.dumps(dict(expected_block_ids=ids, **compact), ensure_ascii=False, separators=(',', ':'))
+
+
+def fits_pair(text_bytes, images):
+    return text_bytes <= MAX_TEXT and images <= old.MAX_IMAGES
+
+
 def content_for(job,state,m,group,ids,efficient=False):
     all_blocks=[b for _,q in group for b in q['blocks']];by_id={b['id']:b for b in all_blocks}
     if not ids or len(ids)!=len(set(ids)) or any(i not in by_id for i in ids):raise ValueError('Invalid active discovery group')
-    packet=p.v43.packet(m,[by_id[i] for i in ids]);compact=old.compact(packet)
-    if efficient:compact=efficient_text(compact)
-    text=json.dumps(dict(expected_block_ids=ids,**compact),ensure_ascii=False,separators=(',',':'))
+    packet=p.v43.packet(m,[by_id[i] for i in ids])
+    text=packet_text(packet,ids,efficient)
     # Reuse the original validated contact sheets, including neighbouring context.
     # For partial repairs, send text for only the missing blocks.
     images=repack(job,state,group,packet) if efficient else None
@@ -237,11 +247,16 @@ def review(job,session,model,max_requests,*,request):
             interrupted=last.get('status') in ('failed','interrupted','submitted')
             if interrupted:print('Resuming discovery with one smaller batch.',flush=True)
             group=remaining[:1 if repair or interrupted else MAX_GROUP]
-            def wanted(g):return [b['id'] for _,q in g for b in q['blocks'] if b['id'] not in saved(job,m,q,model)]
+            def wanted(g):
+                ids = []
+                for _, q in g:
+                    done_ids = saved(job, m, q, model)
+                    ids.extend(b['id'] for b in q['blocks'] if b['id'] not in done_ids)
+                return ids
             ids=wanted(group)
             if not ids:raise ValueError('Invalid active discovery group')
             packet,parts=content_for(job,state,m,group,ids,True)
-            if len(group)>1 and (len(parts[0]['text'].encode())>MAX_TEXT or len(parts)-1>old.MAX_IMAGES):
+            if len(group)>1 and not fits_pair(len(parts[0]['text'].encode()),len(parts)-1):
                 group=group[:1];ids=wanted(group);packet,parts=content_for(job,state,m,group,ids,True)
             cloud.atomic_json(marker,dict(schema=1,compact_version=1,package_id=m['package_id'],batches=[q['batch_id'] for _,q in group],blocks=ids))
         print(f'Discovery request: {len(group)} original batches, {len(ids)} required blocks, {len(parts)-1} contact sheets, {len(parts[0]["text"].encode())} text bytes.',flush=True)
