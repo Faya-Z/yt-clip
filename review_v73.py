@@ -13,6 +13,7 @@ import edit_ranges_v80 as ranges80
 import presentation_v80 as v3
 import streamcut_styles as styles
 import reaction_v91 as reaction
+import editing_styles_v96 as looks
 
 PAGE=re.compile(r'page_[0-9]{3,4}\Z'); CID=re.compile(r'c[0-9]{3,6}\Z'); SHA=re.compile(r'[a-f0-9]{64}\Z')
 
@@ -141,7 +142,14 @@ def valid_choice(c,data,context=None):
     if placement=='auto' and 'resolved_placement' in data:
         if data['resolved_placement'] not in ('top','bottom') or track!='off' and data['resolved_placement']!='top':raise ValueError('Invalid resolved caption position')
         choice['resolved_placement']=data['resolved_placement']
-    if style=='v3' and track!='off':
+    look=looks.validate(data.get('look',looks.CLASSIC))
+    if look!=looks.CLASSIC:
+        if style!='v3' or track=='off':
+            raise ValueError('Choose a source subtitle track for this editing style.')
+        # Freeze the actual presentation. A later preference change must never
+        # silently restyle a saved edit, queued export or approval.
+        choice['look']=look
+    if style=='v3' and track!='off' and look==looks.CLASSIC:
         if 'subtitle_palette' in data:
             palette=data['subtitle_palette']
             if not isinstance(palette,str) or palette not in styles.PALETTES:raise ValueError('Invalid subtitle palette')
@@ -166,7 +174,7 @@ def subtitle_data(folder,c,choice):
             try:other=subtitles.load(folder/'previews/manifest.json',c['clip_id'],'alternative' if data['track']=='primary' else 'primary',choice.get('subtitle_offset',0),interval=(choice['start_ms']/1000,choice['end_ms']/1000))
             except (ValueError,OSError,KeyError,TypeError):other=None
             data=correction(data,other)
-        data=ranges80.remap(styles.apply_palette(v3.subtitle_groups(data),choice.get('subtitle_palette')),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
+        data=ranges80.remap(styles.apply_palette(v3.subtitle_groups(data,choice.get('look',looks.CLASSIC)),choice.get('subtitle_palette')),choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
         data=reaction.captions(data,choice)
     if choice.get('subtitle_key') and (not data or subtitles.key(data,choice.get('subtitle_size',54))!=choice['subtitle_key']):raise ValueError('Subtitle evidence changed; save the review again')
     return data
@@ -307,6 +315,71 @@ def render_local(job,page,cid,*,callback=None,cancel=None):
     return result
 
 
+def sample_at(choice, subtitles_data, position_ms):
+    """Map one output time back through intro and removed spans to the source."""
+    intervals=ranges80.segments(choice['start_ms'],choice['end_ms'],choice.get('skips',[]))
+    if choice.get('reaction_ms'):
+        start=choice['reaction_ms']
+        intervals.insert(0,(start,start+reaction.LENGTH))
+    length=sum(b-a for a,b in intervals)
+    if type(position_ms) is not int or not 0<=position_ms<=100000:
+        raise ValueError('Invalid style comparison time')
+    target=min(position_ms,length-1)
+    selected=None
+    cues=(subtitles_data or {}).get('cues',[])
+    if cues:
+        # During a gap compare the closest line, so the font is visible.
+        selected=min(cues,key=lambda c:max(c['start_ms']-target,0,target-c['end_ms']+1))
+        if not selected['start_ms']<=target<selected['end_ms']:
+            target=(selected['start_ms']+selected['end_ms'])//2
+    remaining=target
+    for a,b in intervals:
+        if remaining<b-a:
+            return a+remaining,target,selected
+        remaining-=b-a
+    raise ValueError('Subtitle outside edited clip')
+
+
+def style_frame(source,clock,media,choice,sub,position_ms):
+    """On-demand frame with the HD layout and ASS renderer, from retained footage."""
+    import base64
+    from PIL import Image
+    stamp,elapsed,cue=sample_at(choice,sub,position_ms)
+    if stamp<clock:
+        raise ValueError('Requested frame precedes retained footage')
+    g=v3.geometry(1080,1920,media['width'],media['height'],choice.get('crop_focus'))
+    with tempfile.TemporaryDirectory(prefix='streamcut-look-') as d:
+        root=Path(d)
+        video=v3.video_filter(g)
+        if cue:
+            sample=dict(sub,cues=[dict(cue,start_ms=0,end_ms=2000)])
+            (root/'frame.ass').write_text(v3.ass(sample,g,choice.get('subtitle_size',94)),encoding='utf-8')
+            video+=',ass=frame.ass'
+        # The last playable frame can start before the requested timestamp.
+        # Decode a short lead-in and hold that frame through the end of the
+        # interval. This affects the inspection image only, never the MP4.
+        relative=stamp-clock
+        lead=min(300,relative)
+        if lead:
+            video=(f'tpad=stop_mode=clone:stop_duration=0.5,trim=start={lead/1000:.3f},'
+                   'setpts=PTS-STARTPTS,'+video)
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-xerror','-threads','2',
+                        '-ss',f'{(relative-lead)/1000:.3f}','-i',str(Path(source).resolve()),
+                        '-frames:v','1','-vf',video,'-filter_threads','2','-threads','1','frame.png'],
+                       cwd=root,check=True,timeout=30)
+        if not (root/'frame.png').is_file():
+            raise ValueError('No frame at this position. Try an earlier point in the cut.')
+        with Image.open(root/'frame.png') as raw:
+            frame=raw.convert('RGBA')
+        if choice['overlay'] and choice['caption']:
+            v3.headline(root/'title.png',choice['caption'],choice['size'],g)
+            with Image.open(root/'title.png') as title:
+                frame.alpha_composite(title)
+        frame.convert('RGB').save(root/'check.jpg',quality=93,subsampling=0)
+        return dict(image='data:image/jpeg;base64,'+base64.b64encode((root/'check.jpg').read_bytes()).decode(),
+                    elapsed_ms=elapsed,source_ms=stamp,has_cue=bool(cue),font=v3.typeface(sub)[1])
+
+
 def preview_caption(job,page,cid,data):
     """Render a single exact-layout review frame, without altering approvals."""
     import base64
@@ -314,7 +387,10 @@ def preview_caption(job,page,cid,data):
     folder,_,c=lookup(job,page,cid,verify=True);ctx=cached(folder,c,verify=True)
     choice=valid_choice(c,data,ctx[1] if ctx else None)
     source,clock=(ctx[0],ctx[1]['start_ms']) if ctx else (folder/'previews'/c['file'],round(c['start']*1000))
-    subtitle_data(folder,c,choice)
+    sub=subtitle_data(folder,c,choice)
+    if data.get('styled_frame') is True and choice.get('style')=='v3':
+        media=ctx[1]['media'] if ctx else c['media']
+        return style_frame(source,clock,media,choice,sub,data.get('position_ms',0))
     # Reuse the saved automatic position for identical selected settings.
     saved=state(folder,c)['review']
     if saved and saved.get('resolved_placement') and all(saved.get(k)==choice.get(k) for k in ('start_ms','end_ms','caption','overlay','placement','size','style','subtitles','subtitle_offset','subtitle_size')):
@@ -347,4 +423,7 @@ def presentation_preview(job,page,cid,data):
         path=Path(d)/'headline.png';overlay=None;image=None
         if choice['overlay'] and choice['caption']:
             overlay=v3.headline(path,choice['caption'],choice['size'],g);image='data:image/png;base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
-    return dict(image=image,layout=g,overlay=overlay,cues=sub['cues'] if sub else [],font=v3.subtitle_font()[1],timing=sub['timing'] if sub else None)
+    _,font,upper=v3.typeface(sub)
+    return dict(image=image,layout=g,overlay=overlay,cues=sub['cues'] if sub else [],
+                font=font,upper=upper,subtitle_size=choice.get('subtitle_size',94),
+                look=choice.get('look',looks.CLASSIC),timing=sub['timing'] if sub else None)

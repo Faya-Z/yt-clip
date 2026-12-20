@@ -1,6 +1,6 @@
-# StreamCut V9.1.5 preview
+# StreamCut V9.1.6 preview
 
-Extract this branch to a separate Windows folder. Leave RC10 intact. With Python 3.14, Git (for updates only), FFmpeg and FFprobe available, run Start_Vault_Preview.bat. The default vault is Documents/AI-Vault-v1. Drag a different vault folder onto the launcher if necessary. Allow the local dependency installation if needed. The sidebar should show V9.1.5 PREVIEW. This source ZIP has no Git update channel or saved jobs.
+Extract this branch to a separate Windows folder. Leave RC10 intact. With Python 3.14, Git (for updates only), FFmpeg and FFprobe available, run Start_Vault_Preview.bat. The default vault is Documents/AI-Vault-v1. Drag a different vault folder onto the launcher if necessary. Allow the local dependency installation if needed. The sidebar should show V9.1.6 PREVIEW. This source ZIP has no Git update channel or saved jobs.
 
 The launcher names the included notes and asks before sharing up to 4,000 characters from Editorial Rules.md and Feedback.md under Projects/StreamCut. New editorial snapshots can also include creator and timing guidance and up to four explicitly rated example pairs or groups, including archived ratings. Resuming a job uses its frozen snapshot, even without the vault. Launch_StreamCut_Local.bat without the sharing variable skips vault input for new snapshots.
 
@@ -8,6 +8,23 @@ The launcher names the included notes and asks before sharing up to 4,000 charac
 - **Mark posted** on an approved clip records the saved interval locally. Do this before Delete if you want duplicate warnings. Delete alone does not mark a post. Publication history keeps replay IDs, clip keys, dates and times in Job_Feedback/Published. Remove record forgets the local entry. Nothing is published automatically.
 - Overlap warnings use the same replay ID and at least 80% overlap of the longer interval. Posted matches are excluded from bulk export. Individual export can override. Different uploads of the same footage are not matched.
 - Offline tests from the installed environment: python -m unittest test_vault_context test_vault_pipeline test_streamcut_styles test_release_v91. The last suite renders synthetic media with FFmpeg. No cloud analysis required.
+
+## 9.1.6 preview
+
+Open **Clip review → Edit & approve → Editing style**. Existing jobs can use these controls immediately. **Auto** uses the clip title and event description to suggest one of three looks. It leaves the cut, crop, timing, reaction opener and wording alone. The suggestion can be wrong, so you can always choose another look.
+
+| Style | Spoken subtitles | Suggested for |
+| --- | --- | --- |
+| White Tahoma | White, original case, typically up to four words | Sincere moments, group exchanges and statue reveals |
+| Gold Calibri | Gold, original case, typically up to three words | Dialogue, reactions and character comedy |
+| V3 | Bold capitals with contextual colours | Physical challenges, games, reversals and uncertain matches |
+
+- Under **Customise & save styles**, combine a typeface, colour and pacing. Emphasis uses capitals. Very short intervals can keep longer phrases together to avoid flashing. Missing installed fonts use a local substitute. **Check export frame** renders the 1080 × 1920 layout on retained footage with the export engine, using the nearest timed line in speech gaps. This checks placement and lettering. Final source detail depends on the HD footage.
+- Use **Favourite** to add a combination to the menu or **Hide** to keep it out of future suggestions. **Set category default** affects newly opened, unsaved clips in that category. Already open cards keep the displayed selection. Drafts, approved clips and the export queue keep the resolved style. Existing V3 approvals stay V3.
+- **Advanced settings** has headline visibility, sizes, subtitle source and timing. A clip without timed subtitles keeps the video and headline. Use **Play selected cut** to check timing. **Reaction first** stays optional on eligible clips.
+- The app saves preferences under `Web_Runtime/EditingStyles.json`. **Save Obsidian note** downloads a Markdown summary of favourites, hidden looks and defaults. Move it to `Projects/StreamCut` if wanted. The vault and frozen job inputs stay untouched.
+- Style selection, frame checks, saving and approval use zero AI requests. HD export can retrieve authorised video if no reusable source exists. Analysis and **Regenerate captions** still use the connected plan. The request budgets, usage reporting, prompts and billing settings are unchanged from 9.1.5.
+- Run `python -m unittest test_editing_styles_v96` for local routing, settings, frame, cache and mixed-job MP4 tests. FFmpeg and FFprobe are required for video tests.
 
 ## 9.1.5 preview
 

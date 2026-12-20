@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 from Collector_V4 import framing_v65 as framing
 import edit_ranges_v80 as ranges
+import editing_styles_v96 as looks
 import export_progress_v81 as progress
 
 VERSION='v3-20261215'
@@ -57,8 +58,11 @@ def subtitle_font():
         if path.is_file():return str(path),family
     return framing.font_path(),'Arial' if os.name=='nt' else 'DejaVu Sans'
 
-def subtitle_groups(data):
+def subtitle_groups(data, look=looks.CLASSIC):
     if not data:return data
+    spec = None if look==looks.CLASSIC else looks.presentation(look)
+    limit = spec['words'] if spec else 4
+    minimum = spec['minimum'] if spec else 180
     out=[]
     for c in data['cues']:
         # YouTube speaker-change marks are formatting, not spoken words.
@@ -68,26 +72,36 @@ def subtitle_groups(data):
         if duration<180:continue
         # Balanced phrase groups; avoid a 1-word orphan where possible. If a
         # fast source cue is too short, merge groups instead of losing words.
-        count=min(max(1,(len(words)+3)//4),max(1,duration//180));groups=[];pos=0
+        count=min(max(1,(len(words)+limit-1)//limit),max(1,duration//minimum));groups=[];pos=0
         for i in range(count):
             n=(len(words)-pos+count-i-1)//(count-i);groups.append(' '.join(words[pos:pos+n]));pos+=n
         if not groups:continue
-        time=c['start_ms'];remaining=duration;total=sum(len(g) for g in groups);col=colour(text)
+        time=c['start_ms'];remaining=duration;total=sum(len(g) for g in groups);col=spec['rgb'] if spec else colour(text)
         for i,g in enumerate(groups):
             if i==len(groups)-1:part=remaining
-            else:part=max(180,min(remaining-180*(len(groups)-i-1),round(remaining*len(g)/total)))
+            else:part=max(minimum,min(remaining-minimum*(len(groups)-i-1),round(remaining*len(g)/total)))
             out.append(dict(start_ms=time,end_ms=time+part,text=g,colour=col));time+=part;remaining-=part;total-=len(g)
+    if spec:
+        return dict(data,cues=out,look=look,render_font=spec['family'],
+                    timing=data['timing']+'; phrase timing estimated from source cues')
     return dict(data,cues=out,timing=data['timing']+'; short phrase timing estimated, contextual colours heuristic')
 
+def typeface(data):
+    if data and data.get('look'):
+        style=looks.presentation(data['look'])
+        return style['path'],style['family'],style['upper']
+    return (*subtitle_font(),True)
+
+
 def ass(data,g,size):
-    w,h=g['width'],g['height'];path,family=subtitle_font();px=max(15,round(size*w/1080));outline=max(2,round(px*.10));x=w//2;y=g['subtitle_y']
+    w,h=g['width'],g['height'];path,family,upper=typeface(data);px=max(15,round(size*w/1080));outline=max(2,round(px*.10));x=w//2;y=g['subtitle_y']
     # Explicit center coordinates, no source-driven formatting directives.
     out=f'''[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Dialogue,{family},{px},&H0000DFFF,&H0000DFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,{outline},0,5,0,0,0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'''
     def ts(ms):
         h,r=divmod(ms//10,360000);m,r=divmod(r,6000);s,cs=divmod(r,100);return f'{h}:{m:02}:{s:02}.{cs:02}'
     font=ImageFont.truetype(path,px)
     for c in data['cues']:
-        text=c['text'].upper().replace('\\','＼').replace('{','｛').replace('}','｝').replace('\n',' ')
+        text=(c['text'].upper() if upper else c['text']).replace('\\','＼').replace('{','｛').replace('}','｝').replace('\n',' ')
         rgb=c.get('colour','FFDF00');rgb=rgb if re.fullmatch('[A-F0-9]{6}',rgb) else 'FFDF00';bgr=rgb[4:6]+rgb[2:4]+rgb[:2]
         actual=max(1,font.getlength(text));fsize=max(10,min(px,int(px*(w*.78-outline*2)/actual)))
         out+=f'Dialogue: 0,{ts(c["start_ms"])},{ts(c["end_ms"])},Dialogue,,0,0,0,,{{\\an5\\pos({x},{y})\\fs{fsize}\\c&H{bgr}&}}{text}\n'
@@ -141,5 +155,5 @@ def render(source,target,work,choice,sub,media,clock,res,*,callback=None,cancel=
     if audio:cmd+=['-map','[sound]','-c:a','aac','-b:a','192k' if res>360 else '128k']
     cmd+=['-c:v','libx264','-threads',str(n),'-preset','veryfast','-crf','18' if res>360 else '19','-pix_fmt','yuv420p','-t',f'{duration:.3f}','-movflags','+faststart','-map_metadata','-1',str(target)]
     progress.run_ffmpeg(cmd,cwd=work,duration=duration,callback=callback,cancel=cancel,timeout=900 if res>360 else 240)
-    return dict(layout=g,overlay=overlay,subtitle_font=subtitle_font()[1],duration=duration,skips=rows,encoding={'codec':'libx264','preset':'veryfast','crf':18 if res>360 else 19,'threads':n,'source_fps_preserved':True})
+    return dict(layout=g,overlay=overlay,subtitle_font=typeface(sub)[1],look=choice.get('look',looks.CLASSIC),duration=duration,skips=rows,encoding={'codec':'libx264','preset':'veryfast','crf':18 if res>360 else 19,'threads':n,'source_fps_preserved':True})
 

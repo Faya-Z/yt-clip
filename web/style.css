@@ -38,3 +38,31 @@ body{font-size:14px}.sidebar{background:#14191e;padding:25px 15px;overflow:auto}
 .clip-delete{display:block;margin-top:14px;width:100%;min-height:38px;border:1px solid #a94b4b;border-radius:8px;background:#8e292e;color:#fff;font-weight:650;padding:8px 14px}.clip-delete:hover:not(:disabled){background:#b1353b}.clip-delete:disabled{opacity:.5;cursor:not-allowed}
 
 .quick-trim{display:grid;gap:8px;margin:12px 0}.quick-trim-row{display:grid;grid-template-columns:3.2rem repeat(2,minmax(0,1fr)) minmax(65px,1.3fr) repeat(2,minmax(0,1fr));align-items:center;gap:5px}.quick-trim-row input{width:100%;min-width:0}.quick-trim-row button{padding:7px 4px;white-space:nowrap}
+
+/* Editing styles live inside each review. Keep the main decision compact. */
+.human-review .editing-styles {
+  margin:12px 0;
+  padding:12px;
+  background:#13171b;
+  border:1px solid #323a40;
+  border-radius:12px;
+}
+.human-review .editing-styles[hidden],.human-review .editing-styles [hidden],
+.human-review .look-check[hidden],.human-review .look-check [hidden] {display:none}
+.look-heading {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:10px}
+.look-heading span {font-size:13px;font-weight:650}
+.look-heading small {font-size:11px;color:var(--accent);white-space:nowrap}
+.human-review .editing-styles label {display:grid;gap:4px;min-width:0;margin:0}
+.human-review .editing-styles select {width:100%;min-width:0;max-width:100%;padding-right:22px;text-overflow:ellipsis}
+.human-review .editing-styles .field-hint {font-size:12px;line-height:1.45;margin:6px 0;color:#b5bdc6}
+.human-review .editing-styles p:empty {display:none}
+.look-details summary {cursor:pointer;font-size:12px;color:var(--accent);padding:3px 0}
+.look-grid {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+.look-sample {border-radius:8px;margin:8px 0 10px;text-align:center;line-height:1.25;padding:14px 8px;background:#21272d;font-weight:700;font-size:21px;-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:0 2px 2px #000}
+.look-details .actions {gap:5px;flex-wrap:wrap}
+.human-review .look-details button,.human-review .look-check button {min-width:0;white-space:normal;padding:7px 10px;font-size:12px}
+.look-check {text-align:center;margin:10px auto}
+.look-check .field-hint {margin:5px 0;font-size:11px}
+.look-frame {display:block;width:min(100%,360px);height:auto;border-radius:8px;margin:8px auto}
+.look-check button+button {margin-left:5px}
+.human-review .v3-spoken {width:78%;left:11%;white-space:nowrap;line-height:1.18;-webkit-text-stroke:.15em black;overflow:hidden}

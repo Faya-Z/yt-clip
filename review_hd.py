@@ -10,8 +10,14 @@ import time
 import hd_session_v90 as session
 from pathlib import Path
 import review_v73 as r
-sys.path.insert(0,str(Path(__file__).resolve().parent/'Collector_V4'))
-import production as p
+# The collector also has older copies of the editor's modules. Keep its
+# legacy imports scoped so opening an export first cannot shadow the editor.
+_collector=str(Path(__file__).resolve().parent/'Collector_V4')
+sys.path.insert(0,_collector)
+try:
+    import production as p
+finally:
+    sys.path.remove(_collector)
 
 
 def approved(job,page,cid,res,cap,*,verify=True):

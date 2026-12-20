@@ -188,3 +188,23 @@
 !/test_vault_context.py
 !/test_vault_pipeline.py
 !/Start_Vault_Preview.bat
+
+# Preview source and offline regression tests
+!/replay_recovery_v91.py
+!/Collector_V4/review_session_v91.py
+!/test_recovery_v91.py
+!/test_collector_diagnostics.py
+!/test_stream_timeout.py
+!/test_efficiency_v92.py
+!/test_bulk_v93.py
+!/efficient_edit_v94.py
+!/test_edit_v94.py
+!/analysis_journal.py
+!/discovery_schedule.py
+!/test_schedule_v95.py
+!/test_journal_v95.py
+!/test_playlists_v95.py
+!/test_adaptive_v95.py
+!/editing_styles_v96.py
+!/web/editing.js
+!/test_editing_styles_v96.py

@@ -13,6 +13,7 @@ import storage_v65 as storage
 import review_v73 as human
 import review_hd as hd
 import feedback_v80 as feedback
+import editing_styles_v96 as looks
 import export_workflow_v81 as workflow
 import download_exports_v83 as delivery
 import caption_regeneration_v84 as regen
@@ -677,6 +678,7 @@ class Controller:
                     saved=row['review'] or human.identity(c)
                     row['posted']=posted.match(posts,'/'.join((jid,pg,c['clip_id'])),saved['start_ms'],saved['end_ms'])
                     row['reaction']=reaction.suggestion(c)
+                    row['edit_plan']=looks.route(c)
                     try:row['regenerated_captions']=regen.load(mf.parent.parent,c)
                     except (OSError,ValueError,KeyError,TypeError):row['regenerated_captions']=[]
                     row['internal_skips']=c.get('internal_skips',[]);row['editorial_version']=c.get('editorial_version');row['feedback']=feedback.load(mf.parent.parent,c);row['boundary_audit']=human.audit(mf.parent.parent,c);row['review_enabled']=True
@@ -808,8 +810,22 @@ def create_app(controller,host,token):
     def index():return HTMLResponse((ROOT/'web/index.html').read_text('utf-8').replace('__TOKEN__',token))
     @app.get('/assets/{name}')
     def asset(name:str):
-        if name not in ('app.js','style.css'):raise HTTPException(404)
+        if name not in ('app.js','editing.js','style.css'):raise HTTPException(404)
         return FileResponse(ROOT/'web'/name,media_type='application/javascript' if name.endswith('.js') else 'text/css')
+    @app.get('/api/editing-styles')
+    def editing_styles():
+        with controller.lock:
+            return looks.library(controller.root)
+
+    @app.post('/api/editing-styles')
+    def update_styles(data:dict):
+        with controller.lock:
+            try:
+                return looks.update_preferences(controller.root,data,runner.write)
+            except (OSError,TypeError,ValueError) as exc:
+                detail=str(exc) if type(exc) is ValueError else 'Could not save local style preferences.'
+                raise UserError(detail) from None
+
     @app.get('/api/state')
     def state(after:int=0):return controller.snapshot(max(0,after))
     @app.get('/api/downloads')
